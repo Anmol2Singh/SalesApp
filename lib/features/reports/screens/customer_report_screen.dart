@@ -36,6 +36,7 @@ final allCustomersForReportProvider = FutureProvider<List<Customer>>((ref) async
   var query = supabase
       .from('customers')
       .select('*')
+      .isFilter('parent_customer_id', null)
       .isFilter('deleted_at', null);
 
   if (!canViewAll) {

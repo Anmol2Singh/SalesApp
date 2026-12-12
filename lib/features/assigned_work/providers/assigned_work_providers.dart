@@ -303,7 +303,7 @@ final assignableCustomersProvider = FutureProvider<List<Map<String, dynamic>>>((
       roles.contains(UserRole.serviceHead);
 
   try {
-    var req = supabase.from('customers').select('id, customer_name, phone, address, company_name');
+    var req = supabase.from('customers').select('id, customer_name, phone, address, company_name').isFilter('parent_customer_id', null);
     req = req.isFilter('deleted_at', null);
 
     if (!canSeeAll) {
@@ -329,7 +329,7 @@ final customerSearchFamilyProvider = FutureProvider.family<List<Map<String, dyna
       roles.contains(UserRole.serviceHead);
 
   try {
-    var req = supabase.from('customers').select('id, customer_name, phone, address, company_name');
+    var req = supabase.from('customers').select('id, customer_name, phone, address, company_name').isFilter('parent_customer_id', null);
     req = req.isFilter('deleted_at', null);
 
     if (!canSeeAll && currentProfile != null) {

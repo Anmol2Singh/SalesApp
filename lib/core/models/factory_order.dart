@@ -68,6 +68,11 @@ class FactoryOrderItem {
 }
 
 class FactoryStoreItem {
+  static String keyFor(String name, String unit) {
+    final normalizedUnit = unit.trim().toLowerCase();
+    return '${name.trim().toLowerCase()}||${normalizedUnit.isEmpty ? 'nos' : normalizedUnit}';
+  }
+
   final String itemName;
   final String unit;
   final double requiredQty;
@@ -127,6 +132,7 @@ class FactoryOrder {
   final Map<String, dynamic> productionSpecs;
   final List<FactoryOrderItem> items;
   final List<FactoryStoreItem> storeItems;
+  final bool storeBalanceConfirmed;
   final DateTime? expectedCompletionDate;
   final String? assignedFactoryStaff;
   final String? pdfUrl;
@@ -143,6 +149,7 @@ class FactoryOrder {
     required this.productionSpecs,
     required this.items,
     this.storeItems = const [],
+    this.storeBalanceConfirmed = false,
     this.expectedCompletionDate,
     this.assignedFactoryStaff,
     this.pdfUrl,
@@ -164,6 +171,7 @@ class FactoryOrder {
       items: (json['items'] as List<dynamic>? ?? [])
           .map((i) => FactoryOrderItem.fromJson(i as Map<String, dynamic>))
           .toList(),
+      storeBalanceConfirmed: json['store_balance_confirmed'] == true,
       storeItems: (json['store_items'] as List<dynamic>? ?? [])
           .map((i) => FactoryStoreItem.fromJson(Map<String, dynamic>.from(i as Map)))
           .toList(),

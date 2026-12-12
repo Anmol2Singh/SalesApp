@@ -156,6 +156,7 @@ class GlobalSearchDelegate extends SearchDelegate {
       final customerQuery = supabase
           .from('customers')
           .select('id, customer_name, contact_person')
+          .isFilter('parent_customer_id', null)
           .ilike('customer_name', '%$term%')
           .isFilter('deleted_at', null)
           .limit(5);

@@ -153,95 +153,54 @@ class WorkProgressService {
     return combined.values.toList();
   }
 
-  /// Records a newly generated delivery challan for this pipeline.
-  static Future<void> recordDeliveryChallan(
-    SupabaseClient supabase,
-    String pipelineId,
-    Map<String, dynamic> challanData,
-  ) async {
-    final res = await supabase
-        .from('sales_pipelines')
-        .select('notes')
-        .eq('id', pipelineId)
-        .maybeSingle();
-
-    final currentNotes = res?['notes']?.toString() ?? '';
-    final Map<String, dynamic> currentMeta = _extractMetaFromNotes(currentNotes);
-
-    final List<dynamic> challans = (currentMeta['delivery_challans'] is List)
-        ? List<dynamic>.from(currentMeta['delivery_challans'] as List)
-        : [];
-    challans.add(challanData);
-    currentMeta['delivery_challans'] = challans;
-    currentMeta['challan_generated'] = true;
-    currentMeta['site_dispatched'] = true;
-    currentMeta['dispatch_ready'] = true;
-
-    // Check if factory is also dispatched, or default to overall dispatched
-    final bool fDisp = currentMeta['factory_dispatched'] == true;
-    if (fDisp || challans.isNotEmpty) {
-      currentMeta['dispatched'] = true;
+  static Map<String, double> dispatchedQuantities(
+    Iterable<Map<String, dynamic>> challans,
+  ) {
+    final quantities = <String, double>{};
+    for (final challan in challans) {
+      if (challan['source'] == 'boq_customer') continue;
+      for (final item in (challan['items'] as List? ?? const [])) {
+        if (item is! Map) continue;
+        final name = item['name']?.toString() ?? '';
+        final qty = (item['qty'] as num?)?.toDouble() ?? 0;
+        if (name.trim().isEmpty || !qty.isFinite || qty <= 0) continue;
+        final key = FactoryStoreItem.keyFor(name, item['uom']?.toString() ?? '');
+        quantities.update(key, (sent) => sent + qty, ifAbsent: () => qty);
+      }
     }
-
-    final newTag = '$_wpTagPrefix${jsonEncode(currentMeta)}$_wpTagSuffix';
-    final newNotes = _replaceWorkProgressTag(currentNotes, newTag);
-
-    await supabase.from('sales_pipelines').update({
-      'notes': newNotes,
-    }).eq('id', pipelineId);
+    return quantities;
   }
 
-  /// Updates an existing delivery challan in-place for this pipeline.
-  static Future<void> updateDeliveryChallan(
+  static bool hasOutstandingMaterial(SalesPipeline pipeline) {
+    final factory = pipeline.factoryOrder;
+    if (factory?.storeBalanceConfirmed != true) return false;
+    if (pipeline.purchaseOrder?.hasPurchaseBalance == true) return true;
+    final sent = dispatchedQuantities(getDeliveryChallans(pipeline));
+    return factory!.storeItems.any((item) {
+      final key = FactoryStoreItem.keyFor(item.itemName, item.unit);
+      return item.requiredQty - (sent[key] ?? 0) > 0.000000001;
+    });
+  }
+
+  static bool sameChallan(Map<String, dynamic> first, Map<String, dynamic> second) {
+    return (second['id'] != null && first['id'] == second['id']) ||
+        (second['challan_number'] != null &&
+            first['challan_number'] == second['challan_number']);
+  }
+
+  static Future<void> saveStoreDeliveryChallan(
     SupabaseClient supabase,
-    String pipelineId,
-    Map<String, dynamic> challanData,
-  ) async {
-    final res = await supabase
-        .from('sales_pipelines')
-        .select('notes')
-        .eq('id', pipelineId)
-        .maybeSingle();
-
-    final currentNotes = res?['notes']?.toString() ?? '';
-    final Map<String, dynamic> currentMeta = _extractMetaFromNotes(currentNotes);
-
-    final List<dynamic> challans = (currentMeta['delivery_challans'] is List)
-        ? List<dynamic>.from(currentMeta['delivery_challans'] as List)
-        : [];
-
-    final targetId = challanData['id']?.toString();
-    final targetNo = challanData['challan_number']?.toString();
-    int matchIdx = -1;
-    if (targetId != null && targetId.isNotEmpty) {
-      matchIdx = challans.indexWhere((c) => c is Map && c['id']?.toString() == targetId);
-    }
-    if (matchIdx == -1 && targetNo != null && targetNo.isNotEmpty) {
-      matchIdx = challans.indexWhere((c) => c is Map && c['challan_number']?.toString() == targetNo);
-    }
-
-    if (matchIdx >= 0) {
-      challans[matchIdx] = challanData;
-    } else {
-      challans.add(challanData);
-    }
-
-    currentMeta['delivery_challans'] = challans;
-    currentMeta['challan_generated'] = true;
-    currentMeta['site_dispatched'] = true;
-    currentMeta['dispatch_ready'] = true;
-
-    final bool fDisp = currentMeta['factory_dispatched'] == true;
-    if (fDisp || challans.isNotEmpty) {
-      currentMeta['dispatched'] = true;
-    }
-
-    final newTag = '$_wpTagPrefix${jsonEncode(currentMeta)}$_wpTagSuffix';
-    final newNotes = _replaceWorkProgressTag(currentNotes, newTag);
-
-    await supabase.from('sales_pipelines').update({
-      'notes': newNotes,
-    }).eq('id', pipelineId);
+    SalesPipeline pipeline,
+    Map<String, dynamic> challanData, {
+    required bool isEditing,
+  }) async {
+    await supabase.rpc('save_store_delivery_challan', params: {
+      'p_pipeline_id': pipeline.id,
+      'p_expected_notes': pipeline.notes,
+      'p_store_updated_at': pipeline.factoryOrder!.updatedAt.toUtc().toIso8601String(),
+      'p_challan': challanData,
+      'p_is_editing': isEditing,
+    });
   }
 
   /// Updates specific sub-track statuses (Factory / Site)
@@ -620,6 +579,7 @@ class WorkProgressService {
     required SupabaseClient supabase,
     required SalesPipeline pipeline,
   }) async {
+    if (hasOutstandingMaterial(pipeline)) return false;
     if (pipeline.status == PipelineStatus.completed) return true;
 
     // 1. Quotation
@@ -660,6 +620,7 @@ class WorkProgressService {
   /// Fast synchronous deduction of the active work stage from local pipeline metadata
   /// so UI never flickers or waits for network queries.
   static String getFastInitialWorkStage(SalesPipeline pipeline) {
+    if (hasOutstandingMaterial(pipeline)) return 'Dispatch';
     if (pipeline.status == PipelineStatus.completed) return 'Completed';
     final meta = parseProgressMeta(pipeline);
     final bool factoryDispatched = meta['factory_dispatched'] == true;
@@ -679,6 +640,7 @@ class WorkProgressService {
     required SupabaseClient supabase,
     required SalesPipeline pipeline,
   }) async {
+    if (hasOutstandingMaterial(pipeline)) return 'Dispatch';
     if (pipeline.status == PipelineStatus.completed) return 'Completed';
 
     // 1. Quotation
@@ -1615,7 +1577,8 @@ class _WorkProgressBoxState extends ConsumerState<WorkProgressBox> {
     if (siteDispatched) siteProgressCount++;
 
     // Live Step 3: Material & Dispatch overall
-    final bool step3DispatchDone = factoryDispatched && siteDispatched;
+    final bool step3DispatchDone = (factoryDispatched || siteDispatched) &&
+        !WorkProgressService.hasOutstandingMaterial(pipeline);
     final bool step3DispatchActive = step2SalesOrderDone && !step3DispatchDone;
 
     // Live Step 4: Installation
@@ -1632,7 +1595,7 @@ class _WorkProgressBoxState extends ConsumerState<WorkProgressBox> {
     int completedPhases = 0;
     if (step1QuotationDone) completedPhases++;
     if (step2SalesOrderDone) completedPhases++;
-    if (step3DispatchDone || (factoryDispatched || siteDispatched)) completedPhases++;
+    if (step3DispatchDone) completedPhases++;
     if (step4InstallDone) completedPhases++;
     if (step5NocDone) completedPhases++;
 

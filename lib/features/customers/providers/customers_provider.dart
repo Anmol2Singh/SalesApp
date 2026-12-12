@@ -60,7 +60,7 @@ class CustomersNotifier extends StateNotifier<AsyncValue<List<Customer>>> {
     try {
       if (_page == 0 || refresh) {
         try {
-          var countQuery = _supabase.from('customers').select('id');
+          var countQuery = _supabase.from('customers').select('id').isFilter('parent_customer_id', null);
           if (_filterBy == 'archived') {
             countQuery = countQuery.not('deleted_at', 'is', null);
           } else {
@@ -85,7 +85,7 @@ class CustomersNotifier extends StateNotifier<AsyncValue<List<Customer>>> {
 
       dynamic response;
       try {
-        var query = _supabase.from('customers').select(selectStr);
+        var query = _supabase.from('customers').select(selectStr).isFilter('parent_customer_id', null);
         if (_filterBy == 'archived') {
           query = query.not('deleted_at', 'is', null);
         } else {
@@ -109,7 +109,7 @@ class CustomersNotifier extends StateNotifier<AsyncValue<List<Customer>>> {
         }
       } catch (e) {
         // Fallback: simple select without relations if schema variance occurs
-        var fallbackQuery = _supabase.from('customers').select('*');
+        var fallbackQuery = _supabase.from('customers').select('*').isFilter('parent_customer_id', null);
         if (_filterBy == 'archived') {
           fallbackQuery = fallbackQuery.not('deleted_at', 'is', null);
         } else {
@@ -444,6 +444,14 @@ class CustomersNotifier extends StateNotifier<AsyncValue<List<Customer>>> {
   }
 
   Future<void> permanentlyDeleteCustomer(String customerId) async {
+    final linkedProfile = await _supabase.from('customers')
+        .select('id')
+        .eq('parent_customer_id', customerId)
+        .limit(1)
+        .maybeSingle();
+    if (linkedProfile != null) {
+      throw StateError('This customer has linked profiles. Archive the customer to preserve them.');
+    }
     // 1. Fetch customer details for comprehensive cleanup
     String customerPhone = '';
     String customerEmail = '';
@@ -783,6 +791,18 @@ final customerDetailProvider =
   }
 
   return Customer.fromJson(response as Map<String, dynamic>);
+});
+
+final customerFirmProfilesProvider =
+    FutureProvider.autoDispose.family<List<Customer>, String>((ref, customerId) async {
+  if (AppConfig.supabaseUrl.contains('your-project-ref')) return [];
+  final rows = await ref.watch(supabaseClientProvider)
+      .from('customers')
+      .select()
+      .eq('parent_customer_id', customerId)
+      .isFilter('deleted_at', null)
+      .order('customer_name');
+  return rows.map(Customer.fromJson).toList();
 });
 
 // Create customer

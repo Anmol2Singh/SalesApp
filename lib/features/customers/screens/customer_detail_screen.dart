@@ -22,6 +22,7 @@ import '../../daily_tasks/widgets/customer_tasks_sheet.dart';
 import '../../project_manager/providers/pm_providers.dart';
 import '../services/customer_documents_service.dart';
 import 'customer_documents_screen.dart';
+import 'create_customer_screen.dart';
 import '../../../core/models/customer_document.dart';
 
 class CustomerDetailScreen extends ConsumerWidget {
@@ -33,6 +34,7 @@ class CustomerDetailScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final customerAsync = ref.watch(customerDetailProvider(customerId));
     final profile = ref.watch(currentProfileProvider);
+    final customer = customerAsync.valueOrNull;
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -71,10 +73,12 @@ class CustomerDetailScreen extends ConsumerWidget {
           child: Text('Error: $e'),
         ),
       ),
-      floatingActionButton: (profile?.primaryRole.canCreateDeals == true ||
-              (profile?.roles.any((r) => r.canCreateDeals) ?? false))
+      floatingActionButton: customer != null &&
+              customer.deletedAt == null &&
+              (profile?.primaryRole.canCreateDeals == true ||
+                  (profile?.roles.any((r) => r.canCreateDeals) ?? false))
           ? FloatingActionButton.extended(
-              onPressed: () => _startNewPipeline(context, ref),
+              onPressed: () => _startNewPipeline(context, ref, customer),
               icon: const Icon(Icons.add),
               label: const Text(
                 'New Deal',
@@ -96,8 +100,9 @@ class CustomerDetailScreen extends ConsumerWidget {
       assigneeId: customer.assignedTo,
     );
 
-    final canDelete = (profile?.primaryRole.canDeleteCustomer == true) ||
-        (profile?.roles.any((r) => r.canDeleteCustomer) ?? false);
+    final canDelete = customer.parentCustomerId == null &&
+        ((profile?.primaryRole.canDeleteCustomer == true) ||
+            (profile?.roles.any((r) => r.canDeleteCustomer) ?? false));
 
     return SliverAppBar(
       expandedHeight: 180,
@@ -376,6 +381,8 @@ class CustomerDetailScreen extends ConsumerWidget {
           ],
           // Contact info card
           _InfoCard(customer: customer),
+          const SizedBox(height: 20),
+          _buildProfilesSection(context, ref, customer),
           if (customer.notes?.contains('[OLD_CUSTOMER_DATA:') == true)
             _OldCustomerProductsCard(customer: customer),
           const SizedBox(height: 20),
@@ -405,10 +412,10 @@ class CustomerDetailScreen extends ConsumerWidget {
                     ),
                     const SizedBox(height: 12),
                     _EmptyPipelinesState(
-                      onAdd: (role?.canCreateDeals == true ||
-                              (profile?.roles.any((r) => r.canCreateDeals) ??
-                                  false))
-                          ? () => _startNewPipeline(context, ref)
+                      onAdd: customer.deletedAt == null &&
+                              (role?.canCreateDeals == true ||
+                                  profile?.roles.any((r) => r.canCreateDeals) == true)
+                          ? () => _startNewPipeline(context, ref, customer)
                           : null,
                     ),
                   ],
@@ -457,11 +464,141 @@ class CustomerDetailScreen extends ConsumerWidget {
     );
   }
 
-  void _startNewPipeline(BuildContext context, WidgetRef ref) {
-    _showProductPicker(context, ref);
+  Widget _buildProfilesSection(BuildContext context, WidgetRef ref, Customer customer) {
+    final parentId = customer.parentCustomerId;
+    if (parentId != null) {
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton.icon(
+          onPressed: () => context.push(AppRoutes.customerDetailPath(parentId)),
+          icon: const Icon(Icons.business_outlined),
+          label: const Text('View base customer'),
+        ),
+      );
+    }
+
+    final profiles = ref.watch(customerFirmProfilesProvider(customer.id));
+    final user = ref.watch(currentProfileProvider);
+    final canAdd = customer.deletedAt == null &&
+        (user?.roles.any((role) => role.canCreateCustomers) == true ||
+            user?.primaryRole.canCreateCustomers == true);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 12,
+          children: [
+            const Text('Profiles',
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+            if (canAdd)
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final created = await Navigator.of(context).push<bool>(
+                    MaterialPageRoute(
+                      builder: (_) => CreateCustomerScreen(baseCustomer: customer),
+                    ),
+                  );
+                  if (created == true && context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Profile added')),
+                    );
+                  }
+                },
+                icon: const Icon(Icons.add, size: 18),
+                label: const Text('Add Profile'),
+              ),
+          ],
+        ),
+        profiles.when(
+          loading: () => const LinearProgressIndicator(),
+          error: (_, __) => TextButton(
+            onPressed: () => ref.invalidate(customerFirmProfilesProvider(customer.id)),
+            child: const Text('Retry loading profiles'),
+          ),
+          data: (entries) => Column(
+            children: [
+              for (final entry in entries)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.business_outlined),
+                  title: Text(entry.companyName),
+                  subtitle: entry.address == null ? null : Text(entry.address!),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () {
+                    ref.invalidate(customerDetailProvider(entry.id));
+                    context.push(AppRoutes.customerDetailPath(entry.id));
+                  },
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
   }
 
-  void _showProductPicker(BuildContext context, WidgetRef ref) async {
+  Future<void> _startNewPipeline(
+    BuildContext context,
+    WidgetRef ref,
+    Customer customer,
+  ) async {
+    try {
+      final parentId = customer.parentCustomerId;
+      final base = parentId == null
+          ? customer
+          : await ref.read(customerDetailProvider(parentId).future);
+      if (!context.mounted) return;
+      if (base.deletedAt != null) {
+        throw StateError('Restore the base customer before starting a deal.');
+      }
+      final profiles = await ref.refresh(customerFirmProfilesProvider(base.id).future);
+      if (!context.mounted) return;
+      Customer? selected = base;
+      if (profiles.isNotEmpty) {
+        selected = await showModalBottomSheet<Customer>(
+          context: context,
+          isScrollControlled: true,
+          showDragHandle: true,
+          builder: (sheetContext) => SafeArea(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.65,
+              ),
+              child: ListView(
+                shrinkWrap: true,
+                padding: AppSpacing.pagePadding,
+                children: [
+                  Text('Select customer profile',
+                      style: Theme.of(sheetContext).textTheme.titleLarge),
+                  for (final candidate in [base, ...profiles])
+                    ListTile(
+                      title: Text(candidate.companyName),
+                      subtitle: candidate.id == base.id
+                          ? const Text('Base customer')
+                          : null,
+                      onTap: () => Navigator.of(sheetContext).pop(candidate),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        );
+      }
+      if (selected == null || !context.mounted) return;
+      await _showProductPicker(context, ref, selected);
+    } catch (error) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Unable to start a deal. $error')),
+      );
+    }
+  }
+
+  Future<void> _showProductPicker(
+    BuildContext context,
+    WidgetRef ref,
+    Customer selectedCustomer,
+  ) async {
     final supabase = ref.read(supabaseClientProvider);
     final products = await supabase
         .from('products')
@@ -471,7 +608,7 @@ class CustomerDetailScreen extends ConsumerWidget {
 
     if (!context.mounted) return;
 
-    showModalBottomSheet(
+    await showModalBottomSheet<void>(
       context: context,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
@@ -491,6 +628,7 @@ class CustomerDetailScreen extends ConsumerWidget {
                 color: AppColors.textPrimary,
               ),
             ),
+            Text(selectedCustomer.companyName),
             const SizedBox(height: 16),
             ...(products as List<dynamic>).map((p) {
               final product = p as Map<String, dynamic>;
@@ -575,7 +713,7 @@ class CustomerDetailScreen extends ConsumerWidget {
                     final pipeline = await supabase
                         .from('sales_pipelines')
                         .insert({
-                          'customer_id': customerId,
+                          'customer_id': selectedCustomer.id,
                           'product_id': product['id'],
                           'created_by': supabase.auth.currentUser!.id,
                           'current_step': 'quotation',
@@ -595,6 +733,9 @@ class CustomerDetailScreen extends ConsumerWidget {
 
                     // Invalidate providers
                     ref.invalidate(customerDetailProvider(customerId));
+                    if (selectedCustomer.id != customerId) {
+                      ref.invalidate(customerDetailProvider(selectedCustomer.id));
+                    }
                     ref.invalidate(pipelinesNotifierProvider);
 
                     if (context.mounted) {
@@ -646,9 +787,10 @@ class _InfoCard extends ConsumerWidget {
       creatorId: customer.createdBy,
       assigneeId: customer.assignedTo,
     );
-    final canAssign = ((profile?.roles.any((r) => r.isAdminEquivalent) == true) ?? false) ||
-        (profile?.roles.contains(UserRole.salesHead) ?? false) ||
-        (profile?.roles.contains(UserRole.manager) ?? false);
+    final canAssign = customer.parentCustomerId == null &&
+        (profile?.roles.any((r) => r.isAdminEquivalent) == true ||
+            profile?.roles.contains(UserRole.salesHead) == true ||
+            profile?.roles.contains(UserRole.manager) == true);
 
     String cleanNotes = customer.notes ?? '';
     DateTime customerSince = customer.createdAt;
@@ -873,7 +1015,8 @@ class _InfoCard extends ConsumerWidget {
                       ),
                     ],
                   ],
-                  if (!canAssign && (customer.assignedTo == profile?.id || customer.createdBy == profile?.id))
+                  if (customer.parentCustomerId == null && !canAssign &&
+                      (customer.assignedTo == profile?.id || customer.createdBy == profile?.id))
                     InkWell(
                       onTap: () => _showRequestReassignCustomerDialog(context, ref, customer),
                       borderRadius: BorderRadius.circular(4),
@@ -2606,6 +2749,9 @@ class _EditCustomerSheetState extends ConsumerState<_EditCustomerSheet> {
       }).eq('id', widget.customer.id);
 
       ref.invalidate(customerDetailProvider(widget.customer.id));
+      ref.invalidate(customerFirmProfilesProvider(
+        widget.customer.parentCustomerId ?? widget.customer.id,
+      ));
       ref.read(customersNotifierProvider.notifier).load(refresh: true);
 
       if (mounted) {
@@ -2642,7 +2788,8 @@ class _EditCustomerSheetState extends ConsumerState<_EditCustomerSheet> {
       creatorId: widget.customer.createdBy,
       assigneeId: widget.customer.assignedTo,
     );
-    final canEditPhone = RecordEditPermissions.canEditField(
+    final canEditPhone = widget.customer.parentCustomerId == null &&
+        RecordEditPermissions.canEditField(
       fieldName: 'phone',
       userRole: profile?.primaryRole,
       allRoles: profile?.roles ?? [],
@@ -2713,7 +2860,9 @@ class _EditCustomerSheetState extends ConsumerState<_EditCustomerSheet> {
                   labelText: 'Phone Number *',
                   prefixIcon: const Icon(Icons.phone_outlined),
                   border: const OutlineInputBorder(),
-                  helperText: canEditPhone ? null : 'Only creator or admin can edit phone number',
+                  helperText: widget.customer.parentCustomerId != null
+                      ? 'Shared with the base customer'
+                      : canEditPhone ? null : 'Only creator or admin can edit phone number',
                 ),
                 keyboardType: TextInputType.phone,
                 validator: (val) {

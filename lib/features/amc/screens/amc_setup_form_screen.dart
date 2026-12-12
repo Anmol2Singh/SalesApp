@@ -94,7 +94,7 @@ class _AmcSetupFormScreenState extends ConsumerState<AmcSetupFormScreen> {
       }
       
       try {
-        final cRes = await supabase.from('customers').select('id, customer_name').limit(50);
+        final cRes = await supabase.from('customers').select('id, customer_name').isFilter('parent_customer_id', null).limit(50);
         if (mounted) {
           _customersList = (cRes as List).cast<Map<String, dynamic>>();
           if (_selectedCustomerId == null && _customersList.isNotEmpty) {

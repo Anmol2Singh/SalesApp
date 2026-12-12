@@ -44,7 +44,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       String? custId;
       if (last10.isNotEmpty) {
         final cRes =
-            await supabase.from('customers').select('id, phone').limit(50);
+            await supabase.from('customers').select('id, phone').isFilter('parent_customer_id', null).limit(50);
         for (final row in (cRes as List? ?? [])) {
           final rp =
               (row['phone'] as String?)?.replaceAll(RegExp(r'\D'), '') ?? '';

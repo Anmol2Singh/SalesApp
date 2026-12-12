@@ -1664,6 +1664,7 @@ class _LeadDetailScreenState extends ConsumerState<LeadDetailScreen> {
             .from('customers')
             .select('id')
             .or('lead_id.eq.${lead.id},phone.eq.${lead.contactPhone ?? ""}')
+            .isFilter('parent_customer_id', null)
             .maybeSingle();
         if (custRes != null) {
           customerId = custRes['id'] as String?;

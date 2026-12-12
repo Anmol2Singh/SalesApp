@@ -137,6 +137,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             .from('customers')
             .select('id, phone')
             .or('phone.eq.$phone,phone.eq.$rawPhone,phone.ilike.%$rawPhone')
+            .isFilter('parent_customer_id', null)
             .limit(1);
 
         if ((result as List).isEmpty) {

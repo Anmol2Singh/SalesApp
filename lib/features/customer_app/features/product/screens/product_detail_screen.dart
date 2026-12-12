@@ -653,6 +653,7 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
               .from('customers')
               .select('customer_name, phone, company_name, contact_person')
               .or('phone.eq.$phone,phone.ilike.%$cleanDigits%')
+              .isFilter('parent_customer_id', null)
               .limit(1)
               .maybeSingle();
           if (cust != null) {

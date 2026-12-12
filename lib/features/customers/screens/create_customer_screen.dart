@@ -17,7 +17,9 @@ import '../../../core/services/offline_queue_service.dart';
 import '../../../core/utils/global_click_guard.dart';
 
 class CreateCustomerScreen extends ConsumerStatefulWidget {
-  const CreateCustomerScreen({super.key});
+  final Customer? baseCustomer;
+
+  const CreateCustomerScreen({super.key, this.baseCustomer});
 
   @override
   ConsumerState<CreateCustomerScreen> createState() =>
@@ -37,6 +39,14 @@ class _CreateCustomerScreenState extends ConsumerState<CreateCustomerScreen> {
   bool _dedupeChecked = false;
   List<Map<String, dynamic>> _duplicateSuggestions = [];
   bool _isGstRegistered = false;
+
+  bool get _addingProfile => widget.baseCustomer != null;
+
+  @override
+  void initState() {
+    super.initState();
+    _phoneController.text = widget.baseCustomer?.phone ?? '';
+  }
 
   @override
   void dispose() {
@@ -150,7 +160,7 @@ class _CreateCustomerScreenState extends ConsumerState<CreateCustomerScreen> {
     GlobalClickGuard.setBusy(true);
 
     try {
-      if (!_dedupeChecked) {
+      if (!_addingProfile && !_dedupeChecked) {
         GlobalClickGuard.setBusy(false);
         await _checkForDuplicates();
         if (!_dedupeChecked) return; // User chose existing or went back
@@ -162,7 +172,7 @@ class _CreateCustomerScreenState extends ConsumerState<CreateCustomerScreen> {
       final email = _emailController.text.trim();
 
       // Block duplicate mobile number or email
-      if (phone.isNotEmpty) {
+      if (!_addingProfile && phone.isNotEmpty) {
         final cleanPhone = phone.replaceAll(RegExp(r'\D'), '');
         final last10 = cleanPhone.length >= 10 ? cleanPhone.substring(cleanPhone.length - 10) : cleanPhone;
 
@@ -172,6 +182,7 @@ class _CreateCustomerScreenState extends ConsumerState<CreateCustomerScreen> {
             existingCustomers = await supabase
                 .from('customers')
                 .select('id, customer_name, company_name, phone, address')
+                .isFilter('parent_customer_id', null)
                 .or('phone.eq.$phone,phone.ilike.%$last10%')
                 .isFilter('deleted_at', null)
                 .limit(1);
@@ -179,6 +190,7 @@ class _CreateCustomerScreenState extends ConsumerState<CreateCustomerScreen> {
             existingCustomers = await supabase
                 .from('customers')
                 .select('id, customer_name, company_name, phone, address')
+                .isFilter('parent_customer_id', null)
                 .eq('phone', phone)
                 .isFilter('deleted_at', null)
                 .limit(1);
@@ -270,11 +282,12 @@ class _CreateCustomerScreenState extends ConsumerState<CreateCustomerScreen> {
         }
       }
 
-      if (email.isNotEmpty) {
+      if (!_addingProfile && email.isNotEmpty) {
         try {
           final emailDup = await supabase
               .from('customers')
               .select('id, customer_name, company_name, email')
+              .isFilter('parent_customer_id', null)
               .eq('email', email)
               .isFilter('deleted_at', null)
               .limit(1);
@@ -329,6 +342,17 @@ class _CreateCustomerScreenState extends ConsumerState<CreateCustomerScreen> {
             : _gstController.text.trim(),
         'created_by': userId,
       };
+
+      final base = widget.baseCustomer;
+      if (base != null) {
+        await supabase.from('customers').insert({
+          ...data,
+          'parent_customer_id': base.id,
+        });
+        ref.invalidate(customerFirmProfilesProvider(base.id));
+        if (mounted) Navigator.of(context).pop(true);
+        return;
+      }
 
       final isOnline = ref.read(isOnlineProvider);
       
@@ -405,10 +429,10 @@ class _CreateCustomerScreenState extends ConsumerState<CreateCustomerScreen> {
       return Scaffold(
         backgroundColor: AppColors.background,
         appBar: AppBar(
-          title: const Text('New Customer'),
+          title: Text(_addingProfile ? 'Add Profile' : 'New Customer'),
           leading: IconButton(
             icon: const Icon(Icons.close),
-            onPressed: () => context.pop(),
+            onPressed: () => Navigator.of(context).pop(),
           ),
         ),
         body: Center(
@@ -459,10 +483,10 @@ class _CreateCustomerScreenState extends ConsumerState<CreateCustomerScreen> {
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
-        title: const Text('New Customer'),
+        title: Text(_addingProfile ? 'Add Profile' : 'New Customer'),
         leading: IconButton(
           icon: const Icon(Icons.close),
-          onPressed: () => context.pop(),
+          onPressed: () => Navigator.of(context).pop(),
         ),
         actions: [
           TextButton(
@@ -498,11 +522,11 @@ class _CreateCustomerScreenState extends ConsumerState<CreateCustomerScreen> {
               TextFormField(
                 controller: _companyNameController,
                 textInputAction: TextInputAction.next,
-                onEditingComplete: _checkForDuplicates,
-                decoration: const InputDecoration(
-                  labelText: 'Customer Name *',
+                onEditingComplete: _addingProfile ? null : _checkForDuplicates,
+                decoration: InputDecoration(
+                  labelText: _addingProfile ? 'Firm Name *' : 'Customer Name *',
                   hintText: 'e.g. John Doe or ABC Industries',
-                  prefixIcon: Icon(Icons.person_outline),
+                  prefixIcon: const Icon(Icons.person_outline),
                 ),
                 validator: (v) => v == null || v.trim().isEmpty
                     ? 'Customer name is required'
@@ -523,14 +547,17 @@ class _CreateCustomerScreenState extends ConsumerState<CreateCustomerScreen> {
               _SectionHeader(title: 'Contact Information'),
               TextFormField(
                 controller: _phoneController,
+                readOnly: _addingProfile,
                 keyboardType: TextInputType.phone,
                 textInputAction: TextInputAction.next,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Phone Number *',
+                  helperText: _addingProfile ? 'Shared with the base customer' : null,
                   hintText: '+91 XXXXXXXXXX',
-                  prefixIcon: Icon(Icons.phone_outlined),
+                  prefixIcon: const Icon(Icons.phone_outlined),
                 ),
                 validator: (v) {
+                  if (_addingProfile) return null;
                   if (v == null || v.trim().isEmpty) {
                     return 'Phone number is required';
                   }

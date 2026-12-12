@@ -221,6 +221,7 @@ class ProductInquiriesService {
             .from('crm_leads')
             .update({'status': 'cancelled'})
             .eq('phone', cleanPhone)
+            .isFilter('parent_customer_id', null)
             .eq('source', 'Customer Product Interest');
       } catch (_) {}
     }
@@ -389,6 +390,7 @@ class ProductInquiriesService {
                 .from('customers')
                 .select('id')
                 .ilike('phone', '%$last10')
+                .isFilter('parent_customer_id', null)
                 .limit(1);
             if (existingLike.isNotEmpty) {
               customerId = existingLike.first['id'] as String;

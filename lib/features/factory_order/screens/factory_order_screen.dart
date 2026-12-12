@@ -172,13 +172,13 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
 
       final pipelineData = await supabase
           .from('sales_pipelines')
-          .select('*, products(*), customers(*)')
+          .select('*, products(*), customers(*), sales_orders(*)')
           .eq('id', widget.pipelineId)
           .single();
       _pipeline = SalesPipeline.fromJson(pipelineData);
       _isSkipped = _pipeline?.isStepSkipped('factory_order') ?? false;
 
-      // Fetch BOQs (Delivery Challans) for dispatch date & Store Items
+      // Fetch BOQs for dispatch date and Store demand
       final boqRows = await supabase
           .from('boqs')
           .select('tentative_dispatch_date, items, created_at')
@@ -1674,7 +1674,8 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
             const SizedBox(height: 20),
 
             if (_activeSubStep == 1) ...[
-              _buildStoreItemsStep(role != UserRole.purchase),
+              _buildStoreItemsStep(role == UserRole.factory ||
+                  role?.isAdminEquivalent == true),
             ] else ...[
 
             // Expected completion date
@@ -2226,37 +2227,38 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
     List<Map<String, dynamic>> boqRows,
     List<FactoryStoreItem> existingSaved,
   ) {
-    final Map<String, FactoryStoreItem> aggregated = {};
+    final aggregated = <String, FactoryStoreItem>{};
+
+    void addDemand(String name, String unit, double qty) {
+      name = name.trim();
+      unit = unit.trim().isEmpty ? 'nos' : unit.trim();
+      if (name.isEmpty || !qty.isFinite || qty <= 0) return;
+      final key = FactoryStoreItem.keyFor(name, unit);
+      final previous = aggregated[key];
+      aggregated[key] = FactoryStoreItem(
+        itemName: previous?.itemName ?? name,
+        unit: previous?.unit ?? unit,
+        requiredQty: (previous?.requiredQty ?? 0) + qty,
+      );
+    }
+
+    for (final item in _pipeline?.salesOrder?.lineItems ?? const []) {
+      addDemand(item.description, item.uom, item.qty);
+    }
     for (final row in boqRows) {
       final rawItems = row['items'] as List<dynamic>? ?? const [];
       for (final raw in rawItems) {
         if (raw is! Map) continue;
-        final boqItem = BoqItem.fromJson(Map<String, dynamic>.from(raw));
-        if (boqItem.scope.trim().toLowerCase() == 'customer') continue;
-        final name = boqItem.component.trim();
-        if (name.isEmpty) continue;
-        final unit = boqItem.unit.trim().isEmpty ? 'nos' : boqItem.unit.trim();
-        final key = '${name.toLowerCase()}||${unit.toLowerCase()}';
-        final prev = aggregated[key];
-        if (prev == null) {
-          aggregated[key] = FactoryStoreItem(
-            itemName: name,
-            unit: unit,
-            requiredQty: boqItem.qty,
-          );
-        } else {
-          aggregated[key] = FactoryStoreItem(
-            itemName: prev.itemName,
-            unit: prev.unit,
-            requiredQty: prev.requiredQty + boqItem.qty,
-          );
+        final item = BoqItem.fromJson(Map<String, dynamic>.from(raw));
+        if (item.scope.trim().toLowerCase() != 'customer') {
+          addDemand(item.component, item.unit, item.qty);
         }
       }
     }
 
     final Map<String, FactoryStoreItem> savedMap = {
       for (final s in existingSaved)
-        '${s.itemName.trim().toLowerCase()}||${s.unit.trim().toLowerCase()}': s,
+        FactoryStoreItem.keyFor(s.itemName, s.unit): s,
     };
 
     for (final ctrl in _availQtyControllers.values) {
@@ -2304,7 +2306,7 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
                 size: 36, color: AppColors.textSecondary),
             SizedBox(height: 10),
             Text(
-              'No Delivery Challan items found (excluding Customer Scope).',
+              'No Sales Order or company-scope BOQ items found.',
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontFamily: 'Inter',
@@ -2330,7 +2332,7 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
             border: Border.all(color: AppColors.primary.withValues(alpha: 0.25)),
           ),
           child: Text(
-            'Items loaded automatically from Delivery Challans (excluding Customer Scope). '
+            'Items loaded from the Sales Order and company-scope BOQs. '
             '$balanceCount item${balanceCount == 1 ? '' : 's'} with Balance Qty > 0 will move to Purchase Order (Step 5).',
             style: const TextStyle(
               fontFamily: 'Inter',
@@ -2349,7 +2351,7 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
 
           String? inlineError;
           if (item.isAvailable) {
-            if (item.availQty <= 0) {
+            if (!item.availQty.isFinite || item.availQty <= 0) {
               inlineError = 'avail_qty must be greater than 0';
             } else if (item.availQty > item.requiredQty) {
               inlineError = 'avail_qty cannot exceed Required Qty';
@@ -2526,7 +2528,7 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
                         const TextInputType.numberWithOptions(decimal: true),
                     decoration: InputDecoration(
                       labelText: 'avail_qty (${item.unit})',
-                      hintText: 'Enter available qty (1 - ${_fmtQty(item.requiredQty)})',
+                      hintText: 'Enter up to ${_fmtQty(item.requiredQty)}',
                       errorText: inlineError,
                       border: const OutlineInputBorder(),
                       isDense: true,
@@ -2621,7 +2623,7 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
   bool _validateStoreItems() {
     for (final item in _storeItems) {
       if (item.isAvailable) {
-        if (item.availQty <= 0) {
+        if (!item.availQty.isFinite || item.availQty <= 0) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
@@ -2654,79 +2656,15 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
       final supabase = ref.read(supabaseClientProvider);
       final storeJson = _storeItems.map((e) => e.toJson()).toList();
 
-      String orderId;
-      if (_existingOrder != null) {
-        await supabase
-            .from('factory_orders')
-            .update({'store_items': storeJson})
-            .eq('id', _existingOrder!.id);
-        orderId = _existingOrder!.id;
-      } else {
-        final res = await supabase
-            .from('factory_orders')
-            .insert({
-              'pipeline_id': widget.pipelineId,
-              'production_specs': <String, dynamic>{},
-              'items': const [],
-              'store_items': storeJson,
-              'status': FactoryOrderStatus.inProduction.dbValue,
-            })
-            .select('id')
-            .single();
-        orderId = (res as Map)['id'] as String;
-      }
-
-      // Reload _existingOrder
-      final foRow = await supabase
-          .from('factory_orders')
-          .select()
-          .eq('id', orderId)
-          .single();
-      _existingOrder = FactoryOrder.fromJson(foRow);
-
-      // Automatically move items with balanceQty > 0 to Purchase Order (Step 5)
+      final saved = await supabase.rpc('save_factory_store_balance', params: {
+        'p_pipeline_id': widget.pipelineId,
+        'p_store_items': storeJson,
+        'p_expected_store_updated_at': _existingOrder?.updatedAt.toUtc().toIso8601String(),
+      });
+      _existingOrder = FactoryOrder.fromJson(
+        Map<String, dynamic>.from(saved as Map),
+      );
       final itemsForPo = _storeItems.where((i) => i.balanceQty > 0).toList();
-      if (itemsForPo.isNotEmpty) {
-        final poItems = itemsForPo
-            .map((i) => {
-                  'description': i.itemName,
-                  'qty': i.balanceQty,
-                  'unit': i.unit,
-                  'unit_price': 0.0,
-                  'total': 0.0,
-                })
-            .toList();
-
-        final existingPo = await supabase
-            .from('purchase_orders')
-            .select('id, status')
-            .eq('pipeline_id', widget.pipelineId)
-            .maybeSingle();
-
-        if (existingPo == null) {
-          await supabase.from('purchase_orders').insert({
-            'pipeline_id': widget.pipelineId,
-            'vendor_details': {'vendor_name': 'TBD'},
-            'items': poItems,
-            'total_amount': 0.0,
-            'status': 'pending',
-            'purchase_notes':
-                'Auto-transferred from Factory Store Items (Balance Qty > 0)',
-          });
-        } else if (existingPo['status'] == 'pending') {
-          await supabase
-              .from('purchase_orders')
-              .update({'items': poItems})
-              .eq('id', existingPo['id']);
-        }
-
-        if (_pipeline?.currentStep == PipelineStep.factoryOrder) {
-          await supabase
-              .from('sales_pipelines')
-              .update({'current_step': 'purchase_order'})
-              .eq('id', widget.pipelineId);
-        }
-      }
 
       ref.invalidate(pipelineDetailProvider(widget.pipelineId));
 

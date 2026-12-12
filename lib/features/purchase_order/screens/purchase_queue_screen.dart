@@ -29,7 +29,9 @@ final purchaseQueueProvider = FutureProvider<List<Map<String, dynamic>>>((ref) a
       .inFilter('status', ['pending', 'ordered'])
       .order('created_at', ascending: true);
 
-  return List<Map<String, dynamic>>.from(response as List);
+  return response
+      .where((order) => (order['items'] as List?)?.isNotEmpty == true)
+      .toList();
 });
 
 class PurchaseQueueScreen extends ConsumerWidget {

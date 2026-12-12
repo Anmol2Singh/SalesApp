@@ -218,6 +218,11 @@ class SalesPipeline {
     final bool soDone = salesOrder != null && salesOrder!.status == SalesOrderStatus.confirmed;
     final bool qDone = quotation != null && quotation!.status == QuotationStatus.confirmed;
 
+    if (factoryOrder?.storeBalanceConfirmed == true &&
+        (foDone || _dbCurrentStep.stepIndex >= PipelineStep.purchaseOrder.stepIndex)) {
+      return PipelineStep.purchaseOrder;
+    }
+
     if (poDone || (poSkipped && (foDone || foSkipped) && (boqDone || boqSkipped) && soDone)) {
       return PipelineStep.completed;
     }

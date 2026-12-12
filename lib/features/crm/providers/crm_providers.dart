@@ -1187,6 +1187,7 @@ class LeadsNotifier extends StateNotifier<AsyncValue<List<Lead>>> {
       final existingCustRes = await _supabase
           .from('customers')
           .select('id, address, email, gst_number, notes')
+          .isFilter('parent_customer_id', null)
           .eq('phone', phone.trim())
           .limit(1);
 

@@ -990,6 +990,7 @@ class _ProspectDetailScreenState extends ConsumerState<ProspectDetailScreen> {
               .from('customers')
               .select('id')
               .eq('phone', prospect.phone)
+              .isFilter('parent_customer_id', null)
               .maybeSingle();
           customerId = custRes?['id'] as String?;
         } catch (_) {}

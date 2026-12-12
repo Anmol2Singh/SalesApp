@@ -383,6 +383,7 @@ class _AddOldCustomerScreenState extends ConsumerState<AddOldCustomerScreen> {
               .from('customers')
               .select('id, notes')
               .eq('phone', cPhone)
+              .isFilter('parent_customer_id', null)
               .maybeSingle();
 
           if (existing != null) {

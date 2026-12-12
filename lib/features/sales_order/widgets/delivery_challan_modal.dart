@@ -7,7 +7,8 @@ import '../../../core/models/customer.dart';
 import '../../../core/models/product.dart';
 import '../../../core/models/pipeline.dart';
 import '../../../core/models/sales_order.dart';
-import '../../../core/models/boq.dart';
+import '../../../core/models/factory_order.dart';
+import '../../../core/models/purchase_order.dart';
 import '../../../core/providers/supabase_provider.dart';
 import '../../../core/services/pdf_service.dart';
 import '../../../core/theme/app_theme.dart';
@@ -87,7 +88,6 @@ class _DeliveryChallanModalState extends ConsumerState<DeliveryChallanModal> {
   final Map<int, TextEditingController> _remarkControllers = {};
   final Map<int, TextEditingController> _qtyControllers = {};
 
-  String _currentSource = 'sales_order'; // 'sales_order', 'boq', 'both', or 'custom'
   bool _initialized = false;
   bool _isGenerating = false;
 
@@ -482,28 +482,45 @@ class _DeliveryChallanModalState extends ConsumerState<DeliveryChallanModal> {
     }
   }
 
-  Map<String, double> _getAlreadySentMap(SalesPipeline pipeline) {
-    final existingChallans = WorkProgressService.getDeliveryChallans(pipeline);
-    final map = <String, double>{};
-    final currentChallanId = widget.existingChallan?['id']?.toString();
-    final currentChallanNo = widget.existingChallan?['challan_number']?.toString();
-    for (final ch in existingChallans) {
-      if (currentChallanId != null && ch['id']?.toString() == currentChallanId) continue;
-      if (currentChallanNo != null && ch['challan_number']?.toString() == currentChallanNo) continue;
-      final items = ch['items'];
-      if (items is List) {
-        for (final it in items) {
-          if (it is Map) {
-            final name = (it['name'] ?? '').toString().trim().toLowerCase();
-            final qty = (it['qty'] as num?)?.toDouble() ?? 0.0;
-            if (name.isNotEmpty) {
-              map[name] = (map[name] ?? 0.0) + qty;
-            }
-          }
-        }
-      }
+  List<_ChallanItemRow> _dispatchableItems(SalesPipeline pipeline) {
+    final factory = pipeline.factoryOrder;
+    if (factory == null || !factory.storeBalanceConfirmed) return [];
+    final previous = WorkProgressService.getDeliveryChallans(pipeline).where(
+      (challan) => widget.existingChallan == null ||
+          !WorkProgressService.sameChallan(challan, widget.existingChallan!),
+    );
+    final sent = WorkProgressService.dispatchedQuantities(previous);
+    final purchased = <String, double>{};
+    final purchase = pipeline.purchaseOrder;
+    final confirmedPurchases = purchase?.status == PurchaseOrderStatus.pending
+        ? const <PoItem>[]
+        : purchase?.items ?? const <PoItem>[];
+    for (final item in confirmedPurchases) {
+      final key = FactoryStoreItem.keyFor(item.description, item.unit);
+      purchased.update(
+        key,
+        (qty) => qty + item.purchasedQty,
+        ifAbsent: () => item.purchasedQty,
+      );
     }
-    return map;
+    final rows = <_ChallanItemRow>[];
+    for (final item in factory.storeItems) {
+      final key = FactoryStoreItem.keyFor(item.itemName, item.unit);
+      final dispatched = sent[key] ?? 0.0;
+      final stock = item.isAvailable ? item.availQty : 0.0;
+      final supplied =
+          (stock + (purchased[key] ?? 0)).clamp(0.0, item.requiredQty);
+      final ready = supplied - dispatched;
+      if (ready <= 0.000000001) continue;
+      rows.add(_ChallanItemRow(
+        name: item.itemName,
+        uom: item.unit,
+        qty: ready,
+        requiredQty: item.requiredQty,
+        sentQty: dispatched,
+      ));
+    }
+    return rows;
   }
 
   void _initFromPipeline(SalesPipeline pipeline) {
@@ -525,7 +542,6 @@ class _DeliveryChallanModalState extends ConsumerState<DeliveryChallanModal> {
         _selectedDeliveryPerson = dtb;
         _deliveryPersonController.text = dtb;
       }
-      _currentSource = ec['source']?.toString() ?? 'sales_order';
       _items.clear();
       final itemsRaw = ec['items'] as List? ?? [];
       for (final raw in itemsRaw) {
@@ -551,236 +567,15 @@ class _DeliveryChallanModalState extends ConsumerState<DeliveryChallanModal> {
       _shippingCompanyController.text = so.shippingCompany ?? '';
     }
 
-    if (so != null && so.lineItems.isNotEmpty) {
-      _loadFromSalesOrder(pipeline);
-    } else if (pipeline.boq != null && pipeline.boq!.items.isNotEmpty) {
-      _loadFromBoq(pipeline);
-    } else if (pipeline.quotation != null && pipeline.quotation!.lineItems.isNotEmpty) {
-      _loadFromSalesOrder(pipeline);
-    }
+    _items.addAll(_dispatchableItems(pipeline));
+    _syncControllers();
   }
-
-  void _loadFromSalesOrder(SalesPipeline pipeline) {
-    setState(() {
-      _currentSource = 'sales_order';
-      _items.clear();
-      final alreadySent = _getAlreadySentMap(pipeline);
-      if (pipeline.salesOrder != null && pipeline.salesOrder!.lineItems.isNotEmpty) {
-        for (final item in pipeline.salesOrder!.lineItems) {
-          final req = item.qty > 0 ? item.qty : 1.0;
-          final sent = alreadySent[item.description.trim().toLowerCase()] ?? 0.0;
-          final pending = (req - sent).clamp(0.0, req);
-          if (pending <= 0) continue; // Don't show items with zero pending quantity
-          _items.add(_ChallanItemRow(
-            name: item.description,
-            uom: item.uom.isNotEmpty ? item.uom : 'NOS',
-            qty: pending,
-            requiredQty: req,
-            sentQty: sent,
-            remark: item.remark,
-          ));
-        }
-      } else if (pipeline.quotation != null) {
-        for (final item in pipeline.quotation!.lineItems) {
-          final req = item.qty > 0 ? item.qty : 1.0;
-          final sent = alreadySent[item.description.trim().toLowerCase()] ?? 0.0;
-          final pending = (req - sent).clamp(0.0, req);
-          if (pending <= 0) continue; // Don't show items with zero pending quantity
-          _items.add(_ChallanItemRow(
-            name: item.description,
-            uom: item.uom.isNotEmpty ? item.uom : 'NOS',
-            qty: pending,
-            requiredQty: req,
-            sentQty: sent,
-            remark: null,
-          ));
-        }
-      }
-      _syncControllers();
-    });
-  }
-
-  List<BoqItem> _getAllBoqItems(SalesPipeline pipeline, {required bool customerScope}) {
-    final List<BoqItem> all = [];
-    if (pipeline.allBoqs.isNotEmpty) {
-      for (final b in pipeline.allBoqs) {
-        all.addAll(b.items);
-      }
-    } else if (pipeline.boq != null) {
-      all.addAll(pipeline.boq!.items);
-    }
-    return all.where((item) {
-      final isCust = item.scope.trim().toLowerCase() == 'customer';
-      return customerScope ? isCust : !isCust;
-    }).toList();
-  }
-
-  void _loadFromBoq(SalesPipeline pipeline) {
-    setState(() {
-      _currentSource = 'boq';
-      _items.clear();
-      final alreadySent = _getAlreadySentMap(pipeline);
-      final boqItems = _getAllBoqItems(pipeline, customerScope: false);
-      final Map<String, _ChallanItemRow> combined = {};
-
-      for (final item in boqItems) {
-        final key = item.component.trim().toLowerCase();
-        final req = item.qty > 0 ? item.qty : 1.0;
-        final sent = alreadySent[key] ?? 0.0;
-
-        if (combined.containsKey(key)) {
-          final existing = combined[key]!;
-          final totalReq = (existing.requiredQty ?? existing.qty) + req;
-          final pending = (totalReq - sent).clamp(0.0, totalReq);
-          existing.requiredQty = totalReq;
-          existing.sentQty = sent;
-          existing.qty = pending > 0 ? pending : 1.0;
-          if (item.remarks != null && item.remarks!.isNotEmpty) {
-            existing.remark = existing.remark != null ? '${existing.remark}; ${item.remarks}' : item.remarks;
-          }
-        } else {
-          final pending = (req - sent).clamp(0.0, req);
-          if (pending <= 0) continue; // Don't show items with zero pending quantity
-          combined[key] = _ChallanItemRow(
-            name: item.component,
-            uom: item.unit.isNotEmpty ? item.unit : 'NOS',
-            qty: pending,
-            requiredQty: req,
-            sentQty: sent,
-            remark: item.remarks,
-          );
-        }
-      }
-      _items.addAll(combined.values.where((it) => it.pendingQty > 0));
-      _syncControllers();
-    });
-  }
-
-  void _loadFromBoqCustomerScope(SalesPipeline pipeline) {
-    setState(() {
-      _currentSource = 'boq_customer';
-      _items.clear();
-      final alreadySent = _getAlreadySentMap(pipeline);
-      final boqItems = _getAllBoqItems(pipeline, customerScope: true);
-      final Map<String, _ChallanItemRow> combined = {};
-
-      for (final item in boqItems) {
-        final key = item.component.trim().toLowerCase();
-        final req = item.qty > 0 ? item.qty : 1.0;
-        final sent = alreadySent[key] ?? 0.0;
-
-        if (combined.containsKey(key)) {
-          final existing = combined[key]!;
-          final totalReq = (existing.requiredQty ?? existing.qty) + req;
-          final pending = (totalReq - sent).clamp(0.0, totalReq);
-          existing.requiredQty = totalReq;
-          existing.sentQty = sent;
-          existing.qty = pending > 0 ? pending : 1.0;
-          if (item.remarks != null && item.remarks!.isNotEmpty) {
-            existing.remark = existing.remark != null ? '${existing.remark}; ${item.remarks}' : item.remarks;
-          }
-        } else {
-          final pending = (req - sent).clamp(0.0, req);
-          if (pending <= 0) continue; // Don't show items with zero pending quantity
-          combined[key] = _ChallanItemRow(
-            name: item.component,
-            uom: item.unit.isNotEmpty ? item.unit : 'NOS',
-            qty: pending,
-            requiredQty: req,
-            sentQty: sent,
-            remark: item.remarks,
-          );
-        }
-      }
-      _items.addAll(combined.values.where((it) => it.pendingQty > 0));
-      _syncControllers();
-    });
-  }
-
-  void _loadFromBoth(SalesPipeline pipeline) {
-    setState(() {
-      _currentSource = 'both';
-      _items.clear();
-      final alreadySent = _getAlreadySentMap(pipeline);
-      final Map<String, _ChallanItemRow> combined = {};
-
-      // 1. Sales order items
-      if (pipeline.salesOrder != null && pipeline.salesOrder!.lineItems.isNotEmpty) {
-        for (final item in pipeline.salesOrder!.lineItems) {
-          final key = item.description.trim().toLowerCase();
-          final req = item.qty > 0 ? item.qty : 1.0;
-          final sent = alreadySent[key] ?? 0.0;
-          final pending = (req - sent).clamp(0.0, req);
-          if (pending <= 0) continue;
-          combined[key] = _ChallanItemRow(
-            name: item.description,
-            uom: item.uom.isNotEmpty ? item.uom : 'NOS',
-            qty: pending,
-            requiredQty: req,
-            sentQty: sent,
-            remark: item.remark,
-          );
-        }
-      } else if (pipeline.quotation != null) {
-        for (final item in pipeline.quotation!.lineItems) {
-          final key = item.description.trim().toLowerCase();
-          final req = item.qty > 0 ? item.qty : 1.0;
-          final sent = alreadySent[key] ?? 0.0;
-          final pending = (req - sent).clamp(0.0, req);
-          if (pending <= 0) continue;
-          combined[key] = _ChallanItemRow(
-            name: item.description,
-            uom: item.uom.isNotEmpty ? item.uom : 'NOS',
-            qty: pending,
-            requiredQty: req,
-            sentQty: sent,
-            remark: null,
-          );
-        }
-      }
-
-      // 2. BOQ items across all BOQs (company scope only)
-      final boqItems = _getAllBoqItems(pipeline, customerScope: false);
-      for (final item in boqItems) {
-        final key = item.component.trim().toLowerCase();
-        final req = item.qty > 0 ? item.qty : 1.0;
-        final sent = alreadySent[key] ?? 0.0;
-
-        if (combined.containsKey(key)) {
-          final existing = combined[key]!;
-          final totalReq = (existing.requiredQty ?? existing.qty) + req;
-          final pending = (totalReq - sent).clamp(0.0, totalReq);
-          existing.requiredQty = totalReq;
-          existing.sentQty = sent;
-          existing.qty = pending > 0 ? pending : 1.0;
-          if (item.remarks != null && item.remarks!.isNotEmpty) {
-            existing.remark = existing.remark != null ? '${existing.remark}; ${item.remarks}' : item.remarks;
-          }
-        } else {
-          final pending = (req - sent).clamp(0.0, req);
-          if (pending <= 0) continue;
-          combined[key] = _ChallanItemRow(
-            name: item.component,
-            uom: item.unit.isNotEmpty ? item.unit : 'NOS',
-            qty: pending,
-            requiredQty: req,
-            sentQty: sent,
-            remark: item.remarks,
-          );
-        }
-      }
-
-      _items.addAll(combined.values.where((it) => it.pendingQty > 0));
-      _syncControllers();
-    });
-  }
-
-
 
   void _updateItemQty(int idx, double delta) {
     setState(() {
       final current = _items[idx].qty;
-      final newQty = (current + delta).clamp(1.0, 99999.0);
+      final newQty = current + delta;
+      if (newQty <= 0) return;
       _items[idx].qty = newQty;
       final qStr = newQty == newQty.roundToDouble()
           ? newQty.toInt().toString()
@@ -868,13 +663,28 @@ class _DeliveryChallanModalState extends ConsumerState<DeliveryChallanModal> {
     try {
       final supabase = ref.read(supabaseClientProvider);
 
-      // Read remark from controllers into items
+      final latest = await supabase.from('sales_pipelines')
+          .select('*, customers(*), products(*), sales_orders(*), factory_orders(*), purchase_orders(*)')
+          .eq('id', widget.pipelineId)
+          .single();
+      final stockPipeline = SalesPipeline.fromJson(latest);
+      final remaining = {
+        for (final item in _dispatchableItems(stockPipeline))
+          FactoryStoreItem.keyFor(item.name, item.uom): item.qty,
+      };
+
       for (int i = 0; i < _items.length; i++) {
-        _items[i].remark = _remarkControllers[i]?.text.trim();
-        final rawQty = double.tryParse(_qtyControllers[i]?.text.trim() ?? '');
-        if (rawQty != null && rawQty > 0) {
-          _items[i].qty = rawQty;
+        final item = _items[i];
+        final qty = double.tryParse(_qtyControllers[i]?.text.trim() ?? '');
+        final key = FactoryStoreItem.keyFor(item.name, item.uom);
+        final available = remaining[key] ?? 0.0;
+        if (qty == null || !qty.isFinite || qty <= 0 ||
+            available <= 0 || qty - available > 0.000000001) {
+          throw StateError('Enter a quantity for ${item.name} up to $available ${item.uom}.');
         }
+        item.qty = qty > available ? available : qty;
+        item.remark = _remarkControllers[i]?.text.trim();
+        remaining[key] = available - item.qty;
       }
 
       // Convert items to SalesOrderLineItem for PDF generator
@@ -891,7 +701,7 @@ class _DeliveryChallanModalState extends ConsumerState<DeliveryChallanModal> {
       }).toList();
 
       // Determine next challan sequence number for this deal
-      final existingChallans = WorkProgressService.getDeliveryChallans(pipeline);
+      final existingChallans = WorkProgressService.getDeliveryChallans(stockPipeline);
       final existingCount = existingChallans.length;
 
       final so = pipeline.salesOrder;
@@ -990,7 +800,7 @@ class _DeliveryChallanModalState extends ConsumerState<DeliveryChallanModal> {
         'shipping_company': _shippingCompanyController.text.trim(),
         'driver_contact': _driverContactController.text.trim(),
         'delivery_taken_by': effectiveDeliveryTakenBy,
-        'source': _currentSource,
+        'source': 'store_purchase',
         'item_count': _items.length,
         'items': _items.map((it) => {
           'name': it.name,
@@ -1007,28 +817,20 @@ class _DeliveryChallanModalState extends ConsumerState<DeliveryChallanModal> {
         if (isEditing) 'updated_by': profile?.fullName ?? 'Staff',
       };
 
-      if (isEditing) {
-        await WorkProgressService.updateDeliveryChallan(
-          supabase,
-          widget.pipelineId,
-          challanRecord,
-        );
-      } else {
-        await WorkProgressService.recordDeliveryChallan(
-          supabase,
-          widget.pipelineId,
-          challanRecord,
-        );
-      }
+      await WorkProgressService.saveStoreDeliveryChallan(
+        supabase,
+        stockPipeline,
+        challanRecord,
+        isEditing: isEditing,
+      );
 
       // Invalidate pipeline provider so the whole deal screen updates live!
       ref.invalidate(pipelineDetailProvider(widget.pipelineId));
 
       if (!mounted) return;
-      Navigator.of(context).pop(); // Close modal
-
-      // Open in standard preview screen with Download, Print, Share
-      Navigator.of(context).push(
+      final navigator = Navigator.of(context);
+      navigator.pop();
+      navigator.push(
         MaterialPageRoute(
           builder: (_) => PdfPreviewScreen(
             pdfBytes: pdfBytes,
@@ -1182,70 +984,10 @@ class _DeliveryChallanModalState extends ConsumerState<DeliveryChallanModal> {
                 ),
                 const SizedBox(height: 12),
 
-                // Source selection pills
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    const Text(
-                      'Source:',
-                      style: TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.textSecondary,
-                      ),
-                    ),
-                    ChoiceChip(
-                      label: const Text('From Sales Order', style: TextStyle(fontSize: 12)),
-                      selected: _currentSource == 'sales_order',
-                      onSelected: (selected) {
-                        if (selected) _loadFromSalesOrder(pipeline);
-                      },
-                      selectedColor: const Color(0xFFDBEAFE),
-                      labelStyle: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        color: _currentSource == 'sales_order' ? const Color(0xFF1E40AF) : AppColors.textSecondary,
-                      ),
-                    ),
-                    ChoiceChip(
-                      label: const Text('From BOQ', style: TextStyle(fontSize: 12)),
-                      selected: _currentSource == 'boq',
-                      onSelected: (selected) {
-                        if (selected) _loadFromBoq(pipeline);
-                      },
-                      selectedColor: const Color(0xFFDBEAFE),
-                      labelStyle: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        color: _currentSource == 'boq' ? const Color(0xFF1E40AF) : AppColors.textSecondary,
-                      ),
-                    ),
-                    ChoiceChip(
-                      label: const Text('BOQ - Customer Scope', style: TextStyle(fontSize: 12)),
-                      selected: _currentSource == 'boq_customer',
-                      onSelected: (selected) {
-                        if (selected) _loadFromBoqCustomerScope(pipeline);
-                      },
-                      selectedColor: const Color(0xFFDBEAFE),
-                      labelStyle: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        color: _currentSource == 'boq_customer' ? const Color(0xFF1E40AF) : AppColors.textSecondary,
-                      ),
-                    ),
-                    ChoiceChip(
-                      label: const Text('From Both', style: TextStyle(fontSize: 12)),
-                      selected: _currentSource == 'both',
-                      onSelected: (selected) {
-                        if (selected) _loadFromBoth(pipeline);
-                      },
-                      selectedColor: const Color(0xFFDBEAFE),
-                      labelStyle: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        color: _currentSource == 'both' ? const Color(0xFF1E40AF) : AppColors.textSecondary,
-                      ),
-                    ),
-                  ],
+                Text(
+                  pipeline.factoryOrder?.storeBalanceConfirmed != true
+                      ? 'Save the Store availability entry before creating a challan.'
+                      : 'Items are sourced from Store stock and confirmed purchase quantities.',
                 ),
                 const SizedBox(height: 10),
 
@@ -1514,7 +1256,7 @@ class _DeliveryChallanModalState extends ConsumerState<DeliveryChallanModal> {
                               Icon(Icons.inventory_2_outlined, size: 36, color: Colors.grey.shade400),
                               const SizedBox(height: 8),
                               const Text(
-                                'No items available to dispatch from the selected source.',
+                                'No undelivered Store or purchased quantities are available.',
                                 style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
                               ),
                             ],
@@ -1713,7 +1455,7 @@ class _DeliveryChallanModalState extends ConsumerState<DeliveryChallanModal> {
                                             width: 48,
                                             child: TextField(
                                               controller: qtyCtrl,
-                                              keyboardType: TextInputType.number,
+                                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
                                               textAlign: TextAlign.center,
                                               style: const TextStyle(
                                                 fontFamily: 'Inter',
@@ -1727,9 +1469,7 @@ class _DeliveryChallanModalState extends ConsumerState<DeliveryChallanModal> {
                                               ),
                                               onChanged: (val) {
                                                 final parsed = double.tryParse(val.trim());
-                                                if (parsed != null && parsed > 0) {
-                                                  item.qty = parsed;
-                                                }
+                                                setState(() => item.qty = parsed?.isFinite == true ? parsed! : 0);
                                               },
                                             ),
                                           ),

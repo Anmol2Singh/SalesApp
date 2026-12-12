@@ -2133,7 +2133,7 @@ class PdfService {
                   borderRadius: pw.BorderRadius.all(pw.Radius.circular(4)),
                 ),
                 child: pw.Text(
-                  'Total Qty: ${purchaseOrder.items.fold<num>(0, (sum, it) => sum + it.qty).toInt()}',
+                  'Total Qty: ${_formatPurchaseQuantity(purchaseOrder.items.fold<double>(0, (sum, it) => sum + it.qty))}',
                   style: pw.TextStyle(
                     fontSize: 12,
                     fontWeight: pw.FontWeight.bold,
@@ -2438,6 +2438,11 @@ class PdfService {
     );
   }
 
+  static String _formatPurchaseQuantity(double quantity) =>
+      quantity == quantity.roundToDouble()
+          ? quantity.toInt().toString()
+          : quantity.toString();
+
   static pw.Widget _buildPoItemsTable(List<PoItem> items) {
     return pw.Table(
       border: pw.TableBorder.all(color: PdfColors.grey300, width: 0.5),
@@ -2464,7 +2469,7 @@ class PdfService {
                 color: i.isEven ? PdfColors.grey50 : PdfColors.white),
             children: [
               item.description,
-              item.qty.toInt().toString(),
+              _formatPurchaseQuantity(item.qty),
               item.unit,
             ]
                 .map((v) => pw.Padding(

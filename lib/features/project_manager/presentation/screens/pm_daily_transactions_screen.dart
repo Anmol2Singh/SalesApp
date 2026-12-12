@@ -1419,6 +1419,7 @@ final pmDailyTransactionPartiesProvider = FutureProvider.autoDispose<List<PmPart
     final custRes = await supabase
         .from('customers')
         .select('id, customer_name, company_name, phone')
+        .isFilter('parent_customer_id', null)
         .isFilter('deleted_at', null)
         .order('customer_name', ascending: true);
     for (final c in (custRes as List)) {

@@ -960,6 +960,7 @@ class _AmcAvailScreenState extends ConsumerState<AmcAvailScreen> {
               .from('customers')
               .select('id')
               .or('created_by.eq.$currentUserId,id.eq.$currentUserId')
+              .isFilter('parent_customer_id', null)
               .limit(1)
               .maybeSingle();
           if (custMatch != null && custMatch['id'] != null) {

@@ -254,7 +254,7 @@ final activityReportProvider = FutureProvider.autoDispose<ActivityReportData>((r
   final isAll = userId == 'ALL';
 
   // Fetch Customers
-  var customersQuery = supabase.from('customers').select('id, customer_name, phone, created_at, created_by').gte('created_at', start.toIso8601String()).lte('created_at', end.toIso8601String());
+  var customersQuery = supabase.from('customers').select('id, customer_name, phone, created_at, created_by').isFilter('parent_customer_id', null).gte('created_at', start.toIso8601String()).lte('created_at', end.toIso8601String());
   if (!isAll) {
     customersQuery = customersQuery.eq('created_by', userId);
   }

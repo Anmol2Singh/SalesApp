@@ -25,6 +25,7 @@ enum PurchaseOrderStatus {
 }
 
 class VendorDetails {
+  final String? vendorId;
   final String vendorName;
   final String? contactPerson;
   final String? phone;
@@ -33,6 +34,7 @@ class VendorDetails {
   final String? gstNumber;
 
   const VendorDetails({
+    this.vendorId,
     required this.vendorName,
     this.contactPerson,
     this.phone,
@@ -43,6 +45,7 @@ class VendorDetails {
 
   factory VendorDetails.fromJson(Map<String, dynamic> json) {
     return VendorDetails(
+      vendorId: json['vendor_id'] as String?,
       vendorName: json['vendor_name'] as String? ?? '',
       contactPerson: json['contact_person'] as String?,
       phone: json['phone'] as String?,
@@ -53,6 +56,7 @@ class VendorDetails {
   }
 
   Map<String, dynamic> toJson() => {
+    'vendor_id': vendorId,
     'vendor_name': vendorName,
     'contact_person': contactPerson,
     'phone': phone,
@@ -66,6 +70,7 @@ class PoItem {
   final String description;
   final double qty;
   final String unit;
+  final double purchasedQty;
   final double unitPrice;
   final double total;
 
@@ -73,6 +78,7 @@ class PoItem {
     required this.description,
     required this.qty,
     required this.unit,
+    this.purchasedQty = 0,
     required this.unitPrice,
     required this.total,
   });
@@ -82,6 +88,7 @@ class PoItem {
       description: json['description'] as String? ?? '',
       qty: (json['qty'] as num? ?? 0).toDouble(),
       unit: json['unit'] as String? ?? 'nos',
+      purchasedQty: (json['purchased_qty'] as num? ?? 0).toDouble(),
       unitPrice: (json['unit_price'] as num? ?? 0).toDouble(),
       total: (json['total'] as num? ?? 0).toDouble(),
     );
@@ -91,6 +98,7 @@ class PoItem {
     'description': description,
     'qty': qty,
     'unit': unit,
+    'purchased_qty': purchasedQty,
     'unit_price': unitPrice,
     'total': total,
   };
@@ -155,6 +163,9 @@ class PurchaseOrder {
       billAmount: json['bill_amount'] != null ? (json['bill_amount'] as num).toDouble() : null,
     );
   }
+
+  bool get hasPurchaseBalance =>
+      items.any((item) => item.qty - item.purchasedQty > 0.000000001);
 
   bool get isReceived => status == PurchaseOrderStatus.received;
   bool get hasPdf => pdfUrl != null && pdfUrl!.isNotEmpty;

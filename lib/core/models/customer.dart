@@ -3,6 +3,7 @@
 class Customer {
   final String id;
   final String companyName;
+  final String? parentCustomerId;
   final String? contactPerson;
   final String? phone;
   final String? email;
@@ -27,6 +28,7 @@ class Customer {
   const Customer({
     required this.id,
     required this.companyName,
+    this.parentCustomerId,
     this.contactPerson,
     this.phone,
     this.email,
@@ -73,6 +75,7 @@ class Customer {
     return Customer(
       id: json['id'] as String? ?? '',
       companyName: name,
+      parentCustomerId: json['parent_customer_id'] as String?,
       contactPerson: json['contact_person'] as String?,
       phone: json['phone'] as String?,
       email: json['email'] as String?,
@@ -107,6 +110,7 @@ class Customer {
   String get customerName => companyName;
 
   Map<String, dynamic> toJson() => {
+    if (parentCustomerId != null) 'parent_customer_id': parentCustomerId,
     'customer_name': companyName,
     'company_name': companyName,
     'contact_person': contactPerson,
@@ -144,6 +148,7 @@ class Customer {
     return Customer(
       id: id,
       companyName: companyName ?? this.companyName,
+      parentCustomerId: parentCustomerId,
       contactPerson: contactPerson ?? this.contactPerson,
       phone: phone ?? this.phone,
       email: email ?? this.email,

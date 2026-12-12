@@ -72,6 +72,13 @@ class PmPurchasesRepository {
     return PmPurchase.fromJson(Map<String, dynamic>.from(response));
   }
 
+  Future<PmPurchase> findOrCreateVendor(Map<String, dynamic> data) async {
+    final row = await _supabase.rpc('find_or_create_pm_vendor', params: {
+      'p_vendor': data,
+    });
+    return PmPurchase.fromJson(Map<String, dynamic>.from(row as Map));
+  }
+
   /// Create a new vendor record
   Future<PmPurchase> createPurchase(Map<String, dynamic> data) async {
     final userId = _supabase.auth.currentUser?.id;

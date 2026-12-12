@@ -75,7 +75,7 @@ final taskSelectableCustomersProvider = FutureProvider<List<Customer>>((ref) asy
   final bool isSalesPerson = profile.primaryRole == UserRole.sales && !isAdmin && !isSalesHead;
 
   try {
-    var query = supabase.from('customers').select('*').isFilter('deleted_at', null);
+    var query = supabase.from('customers').select('*').isFilter('parent_customer_id', null).isFilter('deleted_at', null);
 
     if (isSalesPerson) {
       // Sales persons only see customers created by them OR assigned to them

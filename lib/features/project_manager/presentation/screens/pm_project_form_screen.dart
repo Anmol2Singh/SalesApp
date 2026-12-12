@@ -10,6 +10,7 @@ import '../../../../core/providers/supabase_provider.dart';
 import '../../../admin/providers/inventory_provider.dart';
 import '../theme/pm_tokens.dart';
 import '../../data/models/pm_company.dart';
+import '../../data/models/pm_purchase.dart';
 import '../../providers/pm_company_provider.dart';
 import '../../providers/pm_providers.dart';
 import '../widgets/customer_search_picker.dart';
@@ -19,11 +20,13 @@ import '../widgets/pm_card.dart';
 class PmProjectFormScreen extends ConsumerStatefulWidget {
   final String? editId;
   final bool isPurchase;
+  final bool selectVendor;
 
   const PmProjectFormScreen({
     super.key,
     this.editId,
     this.isPurchase = false,
+    this.selectVendor = false,
   });
 
   @override
@@ -204,6 +207,7 @@ class _PmProjectFormScreenState extends ConsumerState<PmProjectFormScreen> {
     final targetCompanyId = matchedCompany?.id ?? activeCompany.id;
 
     try {
+      PmPurchase? selectedVendor;
       if (widget.isPurchase) {
         final data = {
           'id_no': _idNo ?? 1001,
@@ -221,7 +225,9 @@ class _PmProjectFormScreenState extends ConsumerState<PmProjectFormScreen> {
         if (widget.editId != null) {
           await ref.read(pmPurchasesRepositoryProvider).updatePurchase(widget.editId!, data);
         } else {
-          await ref.read(pmPurchasesRepositoryProvider).createPurchase(data);
+          selectedVendor = widget.selectVendor
+              ? await ref.read(pmPurchasesRepositoryProvider).findOrCreateVendor(data)
+              : await ref.read(pmPurchasesRepositoryProvider).createPurchase(data);
         }
         ref.invalidate(pmPurchasesListProvider);
       } else {
@@ -257,7 +263,11 @@ class _PmProjectFormScreenState extends ConsumerState<PmProjectFormScreen> {
       }
 
       if (mounted) {
-        context.pop();
+        if (widget.selectVendor) {
+          Navigator.of(context).pop(selectedVendor);
+        } else {
+          context.pop();
+        }
       }
     } catch (e) {
       if (mounted) {
@@ -601,7 +611,9 @@ class _PmProjectFormScreenState extends ConsumerState<PmProjectFormScreen> {
           icon: const Icon(LucideIcons.arrowLeft, size: 20, color: Color(0xFF0F172A)),
           tooltip: 'Back to Directory',
           onPressed: () {
-            if (context.canPop()) {
+            if (widget.selectVendor) {
+              Navigator.of(context).pop();
+            } else if (context.canPop()) {
               context.pop();
             } else {
               context.go('/pm');

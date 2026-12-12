@@ -360,6 +360,9 @@ class PipelineDetailScreen extends ConsumerWidget {
 }
 
 bool _checkAllStepsCompleted(SalesPipeline pipeline) {
+  if (WorkProgressService.hasOutstandingMaterial(pipeline)) return false;
+  final hasPurchaseStep = pipeline.purchaseOrder != null ||
+      pipeline.factoryOrder?.storeBalanceConfirmed == true;
   final config = pipeline.stepsConfig;
   if (config != null && config.isNotEmpty) {
     for (final s in config) {
@@ -368,8 +371,7 @@ bool _checkAllStepsCompleted(SalesPipeline pipeline) {
       if (key == 'sales_order' && pipeline.salesOrder == null) return false;
       if (key == 'boq' && pipeline.boq == null) return false;
       if (key == 'factory_order' && pipeline.factoryOrder == null) return false;
-      if (key == 'purchase_order' && pipeline.purchaseOrder == null)
-        return false;
+      if (key == 'purchase_order' && !hasPurchaseStep) return false;
     }
     return true;
   }
@@ -377,7 +379,7 @@ bool _checkAllStepsCompleted(SalesPipeline pipeline) {
       pipeline.salesOrder != null &&
       pipeline.boq != null &&
       pipeline.factoryOrder != null &&
-      pipeline.purchaseOrder != null;
+      hasPurchaseStep;
 }
 
 final workProgressCompleteProvider =

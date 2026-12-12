@@ -625,6 +625,7 @@ class SupabaseAuthRepository implements AuthRepository {
             .from('customers')
             .select()
             .or('phone.eq.$cleanPhone,phone.eq.$cleanDigits,phone.ilike.%$last10')
+            .isFilter('parent_customer_id', null)
             .limit(1);
 
         if (customerResult.isNotEmpty) {
@@ -765,7 +766,7 @@ class SupabaseCustomerRepository implements CustomerRepository {
       try {
         final response = await _supabase
             .from('customers')
-            .select('id, phone');
+            .select('id, phone').isFilter('parent_customer_id', null);
         
         for (final row in response as List) {
           final rowPhone = (row['phone'] as String?)?.replaceAll(RegExp(r'\D'), '') ?? '';
@@ -784,6 +785,7 @@ class SupabaseCustomerRepository implements CustomerRepository {
             .from('customers')
             .select('id')
             .eq('email', email)
+            .isFilter('parent_customer_id', null)
             .limit(1)
             .maybeSingle();
         if (response != null) {
@@ -816,7 +818,8 @@ class SupabaseCustomerRepository implements CustomerRepository {
           final pEmail = (profile['email'] as String? ?? '').trim().toLowerCase();
           final pPhone = (profile['phone'] as String? ?? '').replaceAll(RegExp(r'\D'), '');
 
-          final custResponse = await _supabase.from('customers').select('id, customer_name, company_name, contact_person, phone, email');
+          final custResponse = await _supabase.from('customers').select('id, customer_name, company_name, contact_person, phone, email')
+              .isFilter('parent_customer_id', null);
           for (final row in (custResponse as List? ?? [])) {
             final rowName = (row['customer_name'] as String? ?? row['company_name'] as String? ?? row['contact_person'] as String? ?? '').trim().toLowerCase();
             final rowPhone = (row['phone'] as String?)?.replaceAll(RegExp(r'\D'), '') ?? '';

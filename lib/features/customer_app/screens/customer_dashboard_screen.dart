@@ -29,7 +29,7 @@ final customerPurchasedProductsProvider = FutureProvider<List<Map<String, dynami
   if (phone != null && phone.isNotEmpty) {
     final cleanPhone = phone.replaceAll(RegExp(r'\D'), '');
     try {
-      final customersRes = await supabase.from('customers').select('id, phone');
+      final customersRes = await supabase.from('customers').select('id, phone').isFilter('parent_customer_id', null);
       for (final row in customersRes as List) {
         final rowPhone = (row['phone'] as String?)?.replaceAll(RegExp(r'\D'), '') ?? '';
         if (rowPhone.isNotEmpty && (rowPhone == cleanPhone || cleanPhone.endsWith(rowPhone) || rowPhone.endsWith(cleanPhone))) {
@@ -42,7 +42,7 @@ final customerPurchasedProductsProvider = FutureProvider<List<Map<String, dynami
 
   if (customerId == null && email != null && email.isNotEmpty) {
     try {
-      final customersRes = await supabase.from('customers').select('id').eq('email', email).limit(1).maybeSingle();
+      final customersRes = await supabase.from('customers').select('id').isFilter('parent_customer_id', null).eq('email', email).limit(1).maybeSingle();
       if (customersRes != null) {
         customerId = customersRes['id'] as String;
       }
