@@ -13,6 +13,7 @@ import '../../../features/auth/providers/auth_provider.dart';
 import '../../../core/models/user_role.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/services/storage_service.dart';
+import '../../../core/services/notification_backend_helper.dart';
 import '../../../core/providers/supabase_provider.dart';
 import '../../../core/widgets/pdf_preview_screen.dart';
 import '../../complaints/widgets/signature_pad_widget.dart';
@@ -39,9 +40,18 @@ class _InstallationDetailsScreenState
     extends ConsumerState<InstallationDetailsScreen> {
   final ImagePicker _picker = ImagePicker();
   Map<String, dynamic>? _associatedDeal;
+  List<Map<String, dynamic>> _customerDeals = [];
+  bool _hasExplicitDealTag = false;
   QgNocDocument? _nocDoc;
   bool _loadingNoc = true;
   bool _isPdfActionBusy = false;
+
+  final Map<String, TextEditingController> _installedQtyControllers = {};
+  String _loadedItemsSignature = '';
+  bool _dirtyInstalledQty = false;
+  bool _isSavingInstalledQty = false;
+  bool _isProcessingUnlockAction = false;
+  bool _adminQtyEditOverride = false;
 
   @override
   void initState() {
@@ -49,6 +59,930 @@ class _InstallationDetailsScreenState
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _loadAssociatedDealAndNoc();
     });
+  }
+
+  @override
+  void dispose() {
+    for (final c in _installedQtyControllers.values) {
+      c.dispose();
+    }
+    _installedQtyControllers.clear();
+    super.dispose();
+  }
+
+  num _parseItemNum(dynamic raw, {num fallback = 0}) {
+    if (raw is num) return raw;
+    return num.tryParse(raw?.toString().trim() ?? '') ?? fallback;
+  }
+
+  String _formatItemQty(num val) {
+    if (val % 1 == 0) return val.toInt().toString();
+    return val.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
+  }
+
+  num _resolvePersistedInstalledQty(
+    Map<String, dynamic> item, {
+    required num installQty,
+    required bool isClosed,
+  }) {
+    if (item.containsKey('installed_qty') && item['installed_qty'] != null) {
+      return _parseItemNum(item['installed_qty']).clamp(0, installQty);
+    }
+    return isClosed ? installQty : 0;
+  }
+
+  void _syncInstalledQtyControllers(
+    Installation installation,
+    List<Map<String, dynamic>> items,
+    bool isClosed,
+  ) {
+    final sig = '${installation.id}|${installation.notes ?? ''}|$isClosed';
+    if (sig == _loadedItemsSignature || _dirtyInstalledQty) return;
+
+    _loadedItemsSignature = sig;
+    final neededKeys = <String>{};
+    for (int i = 0; i < items.length; i++) {
+      final key = 'item_$i';
+      neededKeys.add(key);
+      final installQty = _parseItemNum(items[i]['qty'], fallback: 1);
+      final installedQty = _resolvePersistedInstalledQty(
+        items[i],
+        installQty: installQty,
+        isClosed: isClosed,
+      );
+      final formatted = _formatItemQty(installedQty);
+      if (_installedQtyControllers.containsKey(key)) {
+        if (_installedQtyControllers[key]!.text != formatted) {
+          _installedQtyControllers[key]!.text = formatted;
+        }
+      } else {
+        _installedQtyControllers[key] = TextEditingController(text: formatted);
+      }
+    }
+    final obsolete = _installedQtyControllers.keys
+        .where((k) => !neededKeys.contains(k))
+        .toList();
+    for (final k in obsolete) {
+      _installedQtyControllers[k]?.dispose();
+      _installedQtyControllers.remove(k);
+    }
+  }
+
+  Map<String, dynamic>? _parseUnlockRequest(Installation installation) {
+    final notes = installation.notes ?? '';
+    if (notes.isEmpty) return null;
+    final match = RegExp(r'\[UNLOCK_REQUEST:(\{.*?\})\]').firstMatch(notes);
+    if (match == null) return null;
+    try {
+      final parsed = jsonDecode(match.group(1)!);
+      if (parsed is Map) {
+        return Map<String, dynamic>.from(parsed);
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  bool _isUnlockApproved(Installation installation) {
+    final req = _parseUnlockRequest(installation);
+    return req?['status']?.toString() == 'approved';
+  }
+
+  String _upsertUnlockRequestTag(String notes, Map<String, dynamic> data) {
+    final tag = '[UNLOCK_REQUEST:${jsonEncode(data)}]';
+    final regex = RegExp(r'\[UNLOCK_REQUEST:\{.*?\}\]');
+    if (regex.hasMatch(notes)) {
+      return notes.replaceFirst(regex, tag).trim();
+    }
+    return notes.trim().isEmpty ? tag : '${notes.trim()}\n$tag';
+  }
+
+  bool _areAllItemsZero(
+    List<Map<String, dynamic>> items,
+    bool isClosed,
+  ) {
+    if (items.isEmpty) return true;
+    for (final it in items) {
+      final installQty = _parseItemNum(it['qty'], fallback: 1);
+      final installedQty = _resolvePersistedInstalledQty(
+        it,
+        installQty: installQty,
+        isClosed: isClosed,
+      );
+      if ((installQty - installedQty) > 0.0001) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  bool _isStep5Satisfied(
+    Installation installation,
+    List<Map<String, dynamic>> items,
+    bool isClosed,
+  ) {
+    if (isClosed) return true;
+    if (items.isEmpty) return true;
+    if (_dirtyInstalledQty) return false;
+    return _areAllItemsZero(items, isClosed) || _isUnlockApproved(installation);
+  }
+
+  bool _hasSavedPositiveInstalledQty(List<Map<String, dynamic>> items) {
+    bool hasSavedKey = false;
+    bool hasPositiveQty = false;
+    for (final it in items) {
+      if (it.containsKey('installed_qty') && it['installed_qty'] != null) {
+        hasSavedKey = true;
+        final val = _parseItemNum(it['installed_qty'], fallback: 0);
+        if (val > 0.0001) {
+          hasPositiveQty = true;
+        }
+      }
+    }
+    return hasSavedKey && hasPositiveQty;
+  }
+
+  Future<void> _requestAdminUnlock(Installation installation) async {
+    if (_isProcessingUnlockAction) return;
+    final noteCtrl = TextEditingController();
+    String? errorText;
+    final note = await showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Row(
+            children: [
+              Icon(Icons.lock_open_rounded, color: Color(0xFF4F46E5), size: 22),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Request Partial Completion',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: 400,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Enter the reason for partial completion. This reason will be sent to Admins for approval and printed on the Installation Completion PDF.',
+                    style: TextStyle(fontSize: 12.5, color: Color(0xFF475569), height: 1.4),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: noteCtrl,
+                    autofocus: true,
+                    maxLines: 3,
+                    decoration: InputDecoration(
+                      labelText: 'Partial Completion Reason *',
+                      hintText: 'e.g. Remaining 1 NOS GI tee 1inch arranged on site / client approved partial handover',
+                      border: const OutlineInputBorder(),
+                      errorText: errorText,
+                    ),
+                    onChanged: (_) {
+                      if (errorText != null) {
+                        setDialogState(() => errorText = null);
+                      }
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF4F46E5),
+                foregroundColor: Colors.white,
+              ),
+              icon: const Icon(Icons.send_rounded, size: 16),
+              label: const Text('Send Request'),
+              onPressed: () {
+                final txt = noteCtrl.text.trim();
+                if (txt.isEmpty) {
+                  setDialogState(() => errorText = 'Please enter a reason');
+                  return;
+                }
+                Navigator.pop(ctx, txt);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+    noteCtrl.dispose();
+    if (note == null || note.isEmpty || !mounted) return;
+
+    setState(() => _isProcessingUnlockAction = true);
+    try {
+      final profile = ref.read(currentProfileProvider);
+      final reqPayload = <String, dynamic>{
+        'status': 'pending',
+        'requested_by_id': profile?.id ?? '',
+        'requested_by_name': profile?.fullName ?? 'Staff User',
+        'requested_at': DateTime.now().toUtc().toIso8601String(),
+        if (note.isNotEmpty) 'request_note': note,
+      };
+      final updatedNotes = _upsertUnlockRequestTag(installation.notes ?? '', reqPayload);
+      await ref
+          .read(installationsProvider.notifier)
+          .updateNotes(installation.id, updatedNotes);
+
+      final supabase = ref.read(supabaseClientProvider);
+      final requester = profile?.fullName ?? 'Staff User';
+      final noteSuffix = note.isNotEmpty ? ' Note: $note' : '';
+      await NotificationBackendHelper.notifyRoles(
+        supabase: supabase,
+        roles: ['admin', 'super_admin'],
+        title: 'Unlock Request: ${installation.ticketNumber}',
+        body: '$requester requested admin unlock for ${installation.customerName} (${installation.ticketNumber}) with pending balance qty.$noteSuffix',
+        type: 'admin_alert',
+        relatedPipelineId: _associatedDeal?['id']?.toString(),
+        allowDuplicate: true,
+      );
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Unlock request sent to Admins!'),
+            backgroundColor: Color(0xFF4F46E5),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to send unlock request: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isProcessingUnlockAction = false);
+    }
+  }
+
+  Future<void> _approveUnlockRequest(
+    Installation installation,
+    Map<String, dynamic> existingReq,
+  ) async {
+    if (_isProcessingUnlockAction) return;
+    setState(() => _isProcessingUnlockAction = true);
+    try {
+      final profile = ref.read(currentProfileProvider);
+      final adminName = profile?.fullName ?? 'Admin';
+      final updatedReq = Map<String, dynamic>.from(existingReq)
+        ..['status'] = 'approved'
+        ..['reviewed_by_id'] = profile?.id ?? ''
+        ..['reviewed_by_name'] = adminName
+        ..['reviewed_at'] = DateTime.now().toUtc().toIso8601String()
+        ..remove('rejection_reason');
+
+      final updatedNotes = _upsertUnlockRequestTag(installation.notes ?? '', updatedReq);
+      await ref
+          .read(installationsProvider.notifier)
+          .updateNotes(installation.id, updatedNotes);
+
+      final requesterId = existingReq['requested_by_id']?.toString() ?? '';
+      if (requesterId.isNotEmpty) {
+        await NotificationBackendHelper.notifyUser(
+          supabase: ref.read(supabaseClientProvider),
+          userId: requesterId,
+          title: 'Unlock Approved: ${installation.ticketNumber}',
+          body: '$adminName approved unlocking Signatures, NOC & Completion for ${installation.ticketNumber}.',
+          type: 'step_unlocked',
+          relatedPipelineId: _associatedDeal?['id']?.toString(),
+          allowDuplicate: true,
+        );
+      }
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('✓ Unlock request approved! Signatures, NOC & Completion are now active.'),
+            backgroundColor: Color(0xFF10B981),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to approve request: $e'), backgroundColor: Colors.red),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isProcessingUnlockAction = false);
+    }
+  }
+
+  Future<void> _rejectUnlockRequest(
+    Installation installation,
+    Map<String, dynamic> existingReq,
+  ) async {
+    if (_isProcessingUnlockAction) return;
+    final reasonCtrl = TextEditingController();
+    String? errorText;
+    final reason = await showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Row(
+            children: [
+              Icon(Icons.cancel_outlined, color: Color(0xFFEF4444), size: 22),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Reject Unlock Request',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: 400,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Enter a reason for rejecting this unlock request. The requester will see this reason and can resend after correcting.',
+                    style: TextStyle(fontSize: 12.5, color: Color(0xFF475569), height: 1.4),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: reasonCtrl,
+                    autofocus: true,
+                    maxLines: 3,
+                    decoration: InputDecoration(
+                      labelText: 'Rejection Reason *',
+                      hintText: 'e.g. Complete GI tee 1inch installation or update installed qty first',
+                      border: const OutlineInputBorder(),
+                      errorText: errorText,
+                    ),
+                    onChanged: (_) {
+                      if (errorText != null) {
+                        setDialogState(() => errorText = null);
+                      }
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFEF4444),
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () {
+                final txt = reasonCtrl.text.trim();
+                if (txt.isEmpty) {
+                  setDialogState(() => errorText = 'Please enter a rejection reason');
+                  return;
+                }
+                Navigator.pop(ctx, txt);
+              },
+              child: const Text('Reject Request'),
+            ),
+          ],
+        ),
+      ),
+    );
+    reasonCtrl.dispose();
+    if (reason == null || !mounted) return;
+
+    setState(() => _isProcessingUnlockAction = true);
+    try {
+      final profile = ref.read(currentProfileProvider);
+      final adminName = profile?.fullName ?? 'Admin';
+      final updatedReq = Map<String, dynamic>.from(existingReq)
+        ..['status'] = 'rejected'
+        ..['reviewed_by_id'] = profile?.id ?? ''
+        ..['reviewed_by_name'] = adminName
+        ..['reviewed_at'] = DateTime.now().toUtc().toIso8601String()
+        ..['rejection_reason'] = reason;
+
+      final updatedNotes = _upsertUnlockRequestTag(installation.notes ?? '', updatedReq);
+      await ref
+          .read(installationsProvider.notifier)
+          .updateNotes(installation.id, updatedNotes);
+
+      final requesterId = existingReq['requested_by_id']?.toString() ?? '';
+      if (requesterId.isNotEmpty) {
+        await NotificationBackendHelper.notifyUser(
+          supabase: ref.read(supabaseClientProvider),
+          userId: requesterId,
+          title: 'Unlock Rejected: ${installation.ticketNumber}',
+          body: '$adminName rejected unlock request for ${installation.ticketNumber}. Reason: $reason',
+          type: 'admin_alert',
+          relatedPipelineId: _associatedDeal?['id']?.toString(),
+          allowDuplicate: true,
+        );
+      }
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Unlock request rejected and user notified.'),
+            backgroundColor: Color(0xFFEF4444),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to reject request: $e'), backgroundColor: Colors.red),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isProcessingUnlockAction = false);
+    }
+  }
+
+  Widget _buildUnlockRequestPanel({
+    required Installation installation,
+    required List<Map<String, dynamic>> items,
+    required bool isClosed,
+    required bool isAdminUser,
+  }) {
+    if (isClosed || items.isEmpty) return const SizedBox.shrink();
+    final bool allZero = _areAllItemsZero(items, isClosed) && !_dirtyInstalledQty;
+    final req = _parseUnlockRequest(installation);
+    final reqStatus = req?['status']?.toString();
+
+    final bool hasSavedPositive = _hasSavedPositiveInstalledQty(items);
+
+    if (allZero && reqStatus == null) return const SizedBox.shrink();
+
+    if (reqStatus == 'approved') {
+      final reviewer = req?['reviewed_by_name']?.toString() ?? 'Admin';
+      return Container(
+        width: double.infinity,
+        margin: const EdgeInsets.only(top: 10),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: const Color(0xFFECFDF5),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: const Color(0xFFA7F3D0)),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Icon(Icons.verified_user_outlined, size: 18, color: Color(0xFF047857)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Admin Unlock Approved by $reviewer — Taking Signatures, NOC & Completion are unlocked.',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF047857),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (reqStatus == 'pending') {
+      final reqBy = req?['requested_by_name']?.toString() ?? 'Staff';
+      final reqNote = req?['request_note']?.toString() ?? '';
+      return Container(
+        width: double.infinity,
+        margin: const EdgeInsets.only(top: 10),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: isAdminUser ? const Color(0xFFEEF2FF) : const Color(0xFFFFFBEB),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: isAdminUser ? const Color(0xFFC7D2FE) : const Color(0xFFFDE68A),
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  isAdminUser ? Icons.admin_panel_settings_outlined : Icons.hourglass_top_rounded,
+                  size: 18,
+                  color: isAdminUser ? const Color(0xFF4338CA) : const Color(0xFFB45309),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        isAdminUser
+                            ? 'Admin Approval Requested by $reqBy'
+                            : 'Unlock Request Pending Admin Approval',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.bold,
+                          color: isAdminUser ? const Color(0xFF312E81) : const Color(0xFF92400E),
+                        ),
+                      ),
+                      if (reqNote.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          'Note: $reqNote',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: isAdminUser ? const Color(0xFF3730A3) : const Color(0xFF78350F),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            if (isAdminUser) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF10B981),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
+                    onPressed: _isProcessingUnlockAction
+                        ? null
+                        : () => _approveUnlockRequest(installation, req!),
+                    icon: const Icon(Icons.check_circle_outline, size: 16),
+                    label: const Text(
+                      'Accept & Unlock',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFFDC2626),
+                      side: const BorderSide(color: Color(0xFFFCA5A5)),
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
+                    onPressed: _isProcessingUnlockAction
+                        ? null
+                        : () => _rejectUnlockRequest(installation, req!),
+                    icon: const Icon(Icons.cancel_outlined, size: 16),
+                    label: const Text(
+                      'Reject with Reason',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      );
+    }
+
+    if (reqStatus == 'rejected') {
+      final reviewer = req?['reviewed_by_name']?.toString() ?? 'Admin';
+      final reason = req?['rejection_reason']?.toString() ?? 'No reason provided';
+      return Container(
+        width: double.infinity,
+        margin: const EdgeInsets.only(top: 10),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFEF2F2),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: const Color(0xFFFECACA)),
+        ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final info = Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(Icons.error_outline, size: 18, color: Color(0xFFDC2626)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Unlock Request Rejected by $reviewer',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF991B1B),
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        'Reason: $reason',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          color: Color(0xFF7F1D1D),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            );
+
+            final resendBtn = (!isAdminUser &&
+                    !allZero &&
+                    !_dirtyInstalledQty &&
+                    hasSavedPositive)
+                ? ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF4F46E5),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
+                    onPressed: _isProcessingUnlockAction
+                        ? null
+                        : () => _requestAdminUnlock(installation),
+                    icon: const Icon(Icons.refresh_rounded, size: 16),
+                    label: const Text(
+                      'Resend Request',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                    ),
+                  )
+                : null;
+
+            if (constraints.maxWidth < 500) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  info,
+                  if (resendBtn != null) ...[
+                    const SizedBox(height: 10),
+                    resendBtn,
+                  ],
+                ],
+              );
+            }
+            return Row(
+              children: [
+                Expanded(child: info),
+                if (resendBtn != null) ...[
+                  const SizedBox(width: 10),
+                  resendBtn,
+                ],
+              ],
+            );
+          },
+        ),
+      );
+    }
+
+    if (!isAdminUser && !allZero && !_dirtyInstalledQty && hasSavedPositive) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 10),
+        child: SizedBox(
+          width: double.infinity,
+          child: OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: const Color(0xFF4F46E5),
+              side: const BorderSide(color: Color(0xFFC7D2FE)),
+              backgroundColor: const Color(0xFFEEF2FF),
+              padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 14),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            onPressed: _isProcessingUnlockAction
+                ? null
+                : () => _requestAdminUnlock(installation),
+            icon: const Icon(Icons.lock_open_rounded, size: 17),
+            label: const Text(
+              'Request Partial Completion to Admin',
+              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return const SizedBox.shrink();
+  }
+
+  Future<void> _saveInstalledQuantities(
+    Installation installation,
+    List<Map<String, dynamic>> items,
+  ) async {
+    if (_isSavingInstalledQty || items.isEmpty) return;
+    final profile = ref.read(currentProfileProvider);
+    final isAdminUser = (profile?.primaryRole.isAdminEquivalent == true) ||
+        (profile?.roles.any((r) => r.isAdminEquivalent) == true);
+    final reqStatus = _parseUnlockRequest(installation)?['status']?.toString();
+    final bool canOverride = _adminQtyEditOverride && isAdminUser;
+    if (!canOverride &&
+        (reqStatus == 'approved' || (reqStatus == 'pending' && !isAdminUser))) {
+      return;
+    }
+    setState(() => _isSavingInstalledQty = true);
+
+    try {
+      final List<Map<String, dynamic>> updatedItems = [];
+      bool allBalanced = true;
+      for (int i = 0; i < items.length; i++) {
+        final copy = Map<String, dynamic>.from(items[i]);
+        final installQty = _parseItemNum(copy['qty'], fallback: 1);
+        final ctrl = _installedQtyControllers['item_$i'];
+        final entered = _parseItemNum(ctrl?.text, fallback: 0);
+        final clamped = entered.clamp(0, installQty);
+
+        if ((installQty - clamped) > 0.0001) {
+          allBalanced = false;
+        }
+
+        copy['qty'] = installQty % 1 == 0 ? installQty.toInt() : installQty;
+        copy['installed_qty'] = clamped % 1 == 0 ? clamped.toInt() : clamped;
+        updatedItems.add(copy);
+
+        if (ctrl != null) {
+          final formatted = _formatItemQty(clamped);
+          if (ctrl.text != formatted) ctrl.text = formatted;
+        }
+      }
+
+      String currentNotes = installation.notes ?? '';
+      final newTag = '[INSTALLED_ITEMS:${jsonEncode(updatedItems)}]';
+      final humanItems = updatedItems.map((e) {
+        final uomStr = (e['uom'] != null && e['uom'].toString().isNotEmpty)
+            ? ' ${e['uom']}'
+            : '';
+        final desc = (e['description'] ?? e['name'] ?? 'Item').toString().trim();
+        return '$desc (Qty: ${_formatItemQty(_parseItemNum(e['qty'], fallback: 1))}$uomStr)';
+      }).join(', ');
+      final newHumanLine = 'Installed Items: $humanItems';
+
+      final tagRegex = RegExp(r'\[INSTALLED_ITEMS:\s*\[.*?\]\s*\]', dotAll: true);
+      if (tagRegex.hasMatch(currentNotes)) {
+        currentNotes = currentNotes.replaceFirst(tagRegex, newTag);
+      } else {
+        currentNotes = currentNotes.trim().isEmpty
+            ? newTag
+            : '${currentNotes.trim()}\n$newTag';
+      }
+
+      final humanRegex = RegExp(r'Installed Items:\s*[^\n]+');
+      if (humanRegex.hasMatch(currentNotes)) {
+        currentNotes = currentNotes.replaceFirst(humanRegex, newHumanLine);
+      } else {
+        currentNotes = '$newHumanLine\n$currentNotes';
+      }
+
+      await ref
+          .read(installationsProvider.notifier)
+          .updateNotes(installation.id, currentNotes.trim());
+
+      if (mounted) {
+        setState(() {
+          _dirtyInstalledQty = false;
+          _adminQtyEditOverride = false;
+          _loadedItemsSignature = '';
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              allBalanced
+                  ? '✓ All quantities saved (Balance Qty = 0). Signatures, Completion & NOC unlocked!'
+                  : 'Installed quantities saved. Set all items to Balance Qty = 0 to unlock signatures, completion & NOC.',
+            ),
+            backgroundColor:
+                allBalanced ? const Color(0xFF10B981) : const Color(0xFF0284C7),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to save installed quantities: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSavingInstalledQty = false);
+    }
+  }
+
+  Future<void> _selectDealForInstallation(Installation installation) async {
+    if (_customerDeals.isEmpty) return;
+    final picked = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text(
+          'Select Deal for NOC & Verification',
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+        ),
+        content: SizedBox(
+          width: 420,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (int idx = 0; idx < _customerDeals.length; idx++)
+                  Builder(builder: (_) {
+                    final d = _customerDeals[idx];
+                    final isSelected = _associatedDeal?['id'] == d['id'];
+                    final dNum = d['deal_id']?.toString().trim() ?? 'Deal';
+                    final prod = (d['products'] is Map)
+                        ? (d['products']['name']?.toString() ?? 'System')
+                        : 'System';
+                    return Padding(
+                      padding: EdgeInsets.only(bottom: idx == _customerDeals.length - 1 ? 0 : 8),
+                      child: ListTile(
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          side: BorderSide(
+                            color: isSelected
+                                ? const Color(0xFF4F46E5)
+                                : const Color(0xFFE2E8F0),
+                          ),
+                        ),
+                        tileColor: isSelected
+                            ? const Color(0xFFEEF2FF)
+                            : const Color(0xFFF8FAFC),
+                        title: Text(
+                          '$dNum • $prod',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 13.5,
+                          ),
+                        ),
+                        trailing: isSelected
+                            ? const Icon(Icons.check_circle, color: Color(0xFF4F46E5))
+                            : null,
+                        onTap: () => Navigator.pop(ctx, d),
+                      ),
+                    );
+                  }),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    );
+    if (picked == null || !mounted) return;
+
+    final pickedId = picked['id']?.toString() ?? '';
+    final pickedNum = picked['deal_id']?.toString().trim() ?? '';
+    final dealLine = pickedNum.isNotEmpty
+        ? 'Deal ID: $pickedNum ($pickedId)'
+        : 'Deal ID: $pickedId';
+
+    String currentNotes = installation.notes ?? '';
+    final dealRegex = RegExp(r'Deal ID:\s*[^\n]+');
+    if (dealRegex.hasMatch(currentNotes)) {
+      currentNotes = currentNotes.replaceFirst(dealRegex, dealLine);
+    } else {
+      currentNotes = currentNotes.trim().isEmpty
+          ? dealLine
+          : '$dealLine\n${currentNotes.trim()}';
+    }
+
+    try {
+      await ref
+          .read(installationsProvider.notifier)
+          .updateNotes(installation.id, currentNotes.trim());
+      await _loadAssociatedDealAndNoc();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to link deal: $e')),
+        );
+      }
+    }
   }
 
   Widget _buildImage(String url,
@@ -191,6 +1125,22 @@ class _InstallationDetailsScreenState
   }
 
   Future<void> _takeTechnicianSignature(Installation installation) async {
+    final isClosed = installation.status == 'closed' ||
+        installation.status == 'resolved' ||
+        installation.status == 'completed';
+    final items = _resolveInstalledItems(installation);
+    if (!_isStep5Satisfied(installation, items, isClosed)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Signatures locked: Save Installed Qty until all Balance Qty = 0 first.',
+          ),
+          backgroundColor: Colors.orange,
+        ),
+      );
+      return;
+    }
+
     final signatureData = await showDialog<String>(
       context: context,
       builder: (ctx) => const SignaturePadDialog(title: 'Technician Digital Signature'),
@@ -226,6 +1176,22 @@ class _InstallationDetailsScreenState
   }
 
   Future<void> _takeCustomerSignature(Installation installation) async {
+    final isClosed = installation.status == 'closed' ||
+        installation.status == 'resolved' ||
+        installation.status == 'completed';
+    final items = _resolveInstalledItems(installation);
+    if (!_isStep5Satisfied(installation, items, isClosed)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Signatures locked: Save Installed Qty until all Balance Qty = 0 first.',
+          ),
+          backgroundColor: Colors.orange,
+        ),
+      );
+      return;
+    }
+
     final signatureData = await showDialog<String>(
       context: context,
       builder: (ctx) => const SignaturePadDialog(title: 'Customer Digital Signature'),
@@ -312,7 +1278,18 @@ class _InstallationDetailsScreenState
   }
 
   void _markAsCompleted(Installation installation) async {
+    final isClosed = installation.status == 'closed' ||
+        installation.status == 'resolved' ||
+        installation.status == 'completed';
+    final items = _resolveInstalledItems(installation);
+    final bool step5Satisfied = _isStep5Satisfied(installation, items, isClosed);
+
     final List<String> missing = [];
+    if (!step5Satisfied) {
+      missing.add(_dirtyInstalledQty
+          ? 'Save Installed Quantities (unsaved edits)'
+          : 'All Installed Items must have Balance Qty = 0');
+    }
     if (installation.technicianSignatureUrl == null || installation.technicianSignatureUrl!.isEmpty) {
       missing.add('Technician Signature');
     }
@@ -421,6 +1398,16 @@ class _InstallationDetailsScreenState
       await ref
           .read(installationsProvider.notifier)
           .completeInstallation(installation.id);
+      final dealId = _associatedDeal?['id']?.toString();
+      if (dealId != null && dealId.isNotEmpty) {
+        try {
+          await ref
+              .read(supabaseClientProvider)
+              .from('sales_pipelines')
+              .update({'updated_at': DateTime.now().toUtc().toIso8601String()})
+              .eq('id', dealId);
+        } catch (_) {}
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -499,6 +1486,8 @@ class _InstallationDetailsScreenState
       appBar: AppBar(
         title: Text(
           installation.ticketNumber,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: const TextStyle(
               fontFamily: 'Inter',
               fontWeight: FontWeight.bold,
@@ -732,104 +1721,600 @@ class _InstallationDetailsScreenState
             Builder(builder: (context) {
               final items = _resolveInstalledItems(installation);
               if (items.isEmpty) return const SizedBox.shrink();
+              _syncInstalledQtyControllers(installation, items, isClosed);
+              final reqStatus = _parseUnlockRequest(installation)?['status']?.toString();
+              final bool lockedByPartialRequest =
+                  reqStatus == 'approved' || (reqStatus == 'pending' && !isAdminOnly);
+              final bool isBaseEditingEnabled =
+                  !isClosed && !isManagerOnly && !lockedByPartialRequest;
+              final bool canEditQty =
+                  isBaseEditingEnabled || (isAdminOnly && !isClosed && _adminQtyEditOverride);
+              final bool step5Done = _isStep5Satisfied(installation, items, isClosed);
+
+              num totalLiveBalance = 0;
+              for (int i = 0; i < items.length; i++) {
+                final installQty = _parseItemNum(items[i]['qty'], fallback: 1);
+                final ctrl = _installedQtyControllers['item_$i'];
+                final entered = _parseItemNum(ctrl?.text, fallback: 0).clamp(0, installQty);
+                totalLiveBalance += (installQty - entered).clamp(0, installQty);
+              }
+              final bool allLiveZero = totalLiveBalance <= 0.0001;
+
               return Padding(
                 padding: const EdgeInsets.only(bottom: 14),
                 child: Card(
                   elevation: 0,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(14),
-                    side: BorderSide(color: Colors.grey.shade200),
+                    side: BorderSide(
+                      color: step5Done
+                          ? const Color(0xFFBBF7D0)
+                          : const Color(0xFFFDE68A),
+                    ),
                   ),
                   child: Padding(
                     padding: const EdgeInsets.all(16),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Row(
+                        LayoutBuilder(
+                          builder: (context, constraints) {
+                            final titleRow = Row(
+                              mainAxisSize: MainAxisSize.min,
                               children: const [
                                 Icon(Icons.local_shipping_outlined, size: 18, color: Color(0xFF0284C7)),
                                 SizedBox(width: 8),
-                                Text(
-                                  'Installed Items (Delivery Challan)',
-                                  style: TextStyle(
-                                    fontFamily: 'Inter',
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 15,
-                                    color: Color(0xFF0F172A),
+                                Flexible(
+                                  child: Text(
+                                    'Installed Items (Delivery Challan)',
+                                    style: TextStyle(
+                                      fontFamily: 'Inter',
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 15,
+                                      color: Color(0xFF0F172A),
+                                    ),
                                   ),
                                 ),
                               ],
-                            ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFE0F2FE),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Text(
-                                '${items.length} items',
-                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0369A1)),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        ...items.map((it) {
-                          final desc = (it['description'] ?? it['name'] ?? 'Item').toString();
-                          final rawQty = it['qty'];
-                          final qtyStr = (rawQty is num && rawQty % 1 == 0)
-                              ? rawQty.toInt().toString()
-                              : (rawQty?.toString() ?? '1');
-                          final uom = (it['uom'] ?? 'NOS').toString();
-                          final remark = it['remark']?.toString();
-
-                          return Container(
-                            margin: const EdgeInsets.only(bottom: 8),
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFF8FAFC),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: const Color(0xFFE2E8F0)),
-                            ),
-                            child: Row(
+                            );
+                            final chips = Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        desc,
-                                        style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: Color(0xFF1E293B)),
-                                      ),
-                                      if (remark != null && remark.isNotEmpty) ...[
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          'Remark / S/N: $remark',
-                                          style: const TextStyle(fontSize: 11, fontStyle: FontStyle.italic, color: Color(0xFF64748B)),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                ),
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                                   decoration: BoxDecoration(
-                                    color: const Color(0xFFECFDF5),
+                                    color: const Color(0xFFE0F2FE),
                                     borderRadius: BorderRadius.circular(6),
-                                    border: Border.all(color: const Color(0xFFA7F3D0)),
                                   ),
                                   child: Text(
-                                    'Qty: $qtyStr $uom',
-                                    style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF047857)),
+                                    '${items.length} items',
+                                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0369A1)),
                                   ),
                                 ),
+                                if (isAdminOnly && !isClosed && !isBaseEditingEnabled)
+                                  TextButton.icon(
+                                    onPressed: _isSavingInstalledQty
+                                        ? null
+                                        : () {
+                                            setState(() {
+                                              if (_adminQtyEditOverride) {
+                                                _adminQtyEditOverride = false;
+                                                _dirtyInstalledQty = false;
+                                                _loadedItemsSignature = '';
+                                              } else {
+                                                _adminQtyEditOverride = true;
+                                              }
+                                            });
+                                          },
+                                    style: TextButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                      minimumSize: const Size(0, 28),
+                                      backgroundColor: _adminQtyEditOverride
+                                          ? const Color(0xFFFEF2F2)
+                                          : const Color(0xFFEEF2FF),
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                    ),
+                                    icon: Icon(
+                                      _adminQtyEditOverride ? Icons.close : Icons.edit_outlined,
+                                      size: 14,
+                                      color: _adminQtyEditOverride
+                                          ? const Color(0xFFDC2626)
+                                          : const Color(0xFF4338CA),
+                                    ),
+                                    label: Text(
+                                      _adminQtyEditOverride ? 'Cancel Edit' : 'Edit Qty',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: _adminQtyEditOverride
+                                            ? const Color(0xFFDC2626)
+                                            : const Color(0xFF4338CA),
+                                      ),
+                                    ),
+                                  ),
+                                if (canEditQty && !allLiveZero)
+                                  TextButton.icon(
+                                    onPressed: _isSavingInstalledQty
+                                        ? null
+                                        : () {
+                                            setState(() {
+                                              for (int i = 0; i < items.length; i++) {
+                                                final q = _parseItemNum(items[i]['qty'], fallback: 1);
+                                                _installedQtyControllers['item_$i']?.text = _formatItemQty(q);
+                                              }
+                                              _dirtyInstalledQty = true;
+                                            });
+                                          },
+                                    style: TextButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                      minimumSize: const Size(0, 28),
+                                      backgroundColor: const Color(0xFFEFF6FF),
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                                    ),
+                                    icon: const Icon(Icons.done_all, size: 14, color: Color(0xFF1D4ED8)),
+                                    label: const Text(
+                                      'Fill Full Qty',
+                                      style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: Color(0xFF1D4ED8)),
+                                    ),
+                                  ),
                               ],
+                            );
+                            if (constraints.maxWidth < 480) {
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  titleRow,
+                                  const SizedBox(height: 8),
+                                  chips,
+                                ],
+                              );
+                            }
+                            return Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Expanded(child: titleRow),
+                                const SizedBox(width: 8),
+                                chips,
+                              ],
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        for (int i = 0; i < items.length; i++)
+                          Builder(builder: (context) {
+                            final it = items[i];
+                            final desc = (it['description'] ?? it['name'] ?? 'Item').toString();
+                            final installQty = _parseItemNum(it['qty'], fallback: 1);
+                            final installQtyStr = _formatItemQty(installQty);
+                            final uom = (it['uom'] ?? 'NOS').toString();
+                            final remark = it['remark']?.toString();
+                            final ctrl = _installedQtyControllers['item_$i']!;
+                            final enteredRaw = _parseItemNum(ctrl.text, fallback: 0);
+                            final installedQty = enteredRaw.clamp(0, installQty);
+                            final balanceQty = (installQty - installedQty).clamp(0, installQty);
+                            final isBalanced = balanceQty <= 0.0001;
+                            final isIntegerQty = installQty % 1 == 0;
+
+                            Widget readOnlyMetricBox({
+                              required String label,
+                              required String valueText,
+                              required Color bgColor,
+                              required Color borderColor,
+                              required Color textColor,
+                            }) {
+                              return Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                decoration: BoxDecoration(
+                                  color: bgColor,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: borderColor),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Text(
+                                      label,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w600,
+                                        color: textColor.withValues(alpha: 0.85),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      valueText,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.bold,
+                                        color: textColor,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }
+
+                            Widget installedInputBox() {
+                              return Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: canEditQty
+                                        ? const Color(0xFF94A3B8)
+                                        : const Color(0xFFE2E8F0),
+                                  ),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'Installed Qty ($uom)',
+                                      style: const TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: Color(0xFF334155),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        if (canEditQty)
+                                          InkWell(
+                                            borderRadius: BorderRadius.circular(6),
+                                            onTap: installedQty > 0
+                                                ? () {
+                                                    final step = isIntegerQty ? 1 : 0.5;
+                                                    final next = (installedQty - step).clamp(0, installQty);
+                                                    setState(() {
+                                                      ctrl.text = _formatItemQty(next);
+                                                      _dirtyInstalledQty = true;
+                                                    });
+                                                  }
+                                                : null,
+                                            child: Padding(
+                                              padding: const EdgeInsets.all(4),
+                                              child: Icon(
+                                                Icons.remove_circle_outline,
+                                                size: 18,
+                                                color: installedQty > 0
+                                                    ? const Color(0xFF0F172A)
+                                                    : Colors.grey.shade400,
+                                              ),
+                                            ),
+                                          ),
+                                        Expanded(
+                                          child: TextField(
+                                            controller: ctrl,
+                                            enabled: canEditQty,
+                                            keyboardType: TextInputType.numberWithOptions(
+                                              decimal: !isIntegerQty,
+                                            ),
+                                            textAlign: TextAlign.center,
+                                            style: const TextStyle(
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.bold,
+                                              color: Color(0xFF0F172A),
+                                            ),
+                                            decoration: const InputDecoration(
+                                              isDense: true,
+                                              border: InputBorder.none,
+                                              contentPadding: EdgeInsets.symmetric(vertical: 4),
+                                            ),
+                                            onChanged: (val) {
+                                              final parsed = num.tryParse(val.trim());
+                                              if (parsed != null && parsed > installQty) {
+                                                ctrl.text = installQtyStr;
+                                                ctrl.selection = TextSelection.collapsed(
+                                                  offset: ctrl.text.length,
+                                                );
+                                              } else if (parsed != null && parsed < 0) {
+                                                ctrl.text = '0';
+                                                ctrl.selection = const TextSelection.collapsed(offset: 1);
+                                              }
+                                              setState(() => _dirtyInstalledQty = true);
+                                            },
+                                          ),
+                                        ),
+                                        if (canEditQty)
+                                          InkWell(
+                                            borderRadius: BorderRadius.circular(6),
+                                            onTap: installedQty < installQty
+                                                ? () {
+                                                    final step = isIntegerQty ? 1 : 0.5;
+                                                    final next = (installedQty + step).clamp(0, installQty);
+                                                    setState(() {
+                                                      ctrl.text = _formatItemQty(next);
+                                                      _dirtyInstalledQty = true;
+                                                    });
+                                                  }
+                                                : null,
+                                            child: Padding(
+                                              padding: const EdgeInsets.all(4),
+                                              child: Icon(
+                                                Icons.add_circle_outline,
+                                                size: 18,
+                                                color: installedQty < installQty
+                                                    ? const Color(0xFF0284C7)
+                                                    : Colors.grey.shade400,
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }
+
+                            final installBox = readOnlyMetricBox(
+                              label: 'Installation Qty',
+                              valueText: '$installQtyStr $uom',
+                              bgColor: const Color(0xFFF1F5F9),
+                              borderColor: const Color(0xFFE2E8F0),
+                              textColor: const Color(0xFF334155),
+                            );
+
+                            final balanceBox = readOnlyMetricBox(
+                              label: 'Balance Qty',
+                              valueText: '${_formatItemQty(balanceQty)} $uom',
+                              bgColor: isBalanced
+                                  ? const Color(0xFFECFDF5)
+                                  : const Color(0xFFFFFBEB),
+                              borderColor: isBalanced
+                                  ? const Color(0xFFA7F3D0)
+                                  : const Color(0xFFFDE68A),
+                              textColor: isBalanced
+                                  ? const Color(0xFF047857)
+                                  : const Color(0xFFB45309),
+                            );
+
+                            final Widget installedDisplayBox = canEditQty
+                                ? installedInputBox()
+                                : readOnlyMetricBox(
+                                    label: 'Installed Qty',
+                                    valueText: '${_formatItemQty(installedQty)} $uom',
+                                    bgColor: const Color(0xFFF1F5F9),
+                                    borderColor: const Color(0xFFE2E8F0),
+                                    textColor: const Color(0xFF0F172A),
+                                  );
+
+                            return Container(
+                              margin: const EdgeInsets.only(bottom: 10),
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF8FAFC),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: isBalanced
+                                      ? const Color(0xFFA7F3D0)
+                                      : const Color(0xFFE2E8F0),
+                                ),
+                              ),
+                              child: LayoutBuilder(
+                                builder: (context, constraints) {
+                                  final isWide = constraints.maxWidth >= 620;
+                                  final titleSection = Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Icon(
+                                            isBalanced
+                                                ? Icons.check_circle
+                                                : Icons.pending_actions_outlined,
+                                            size: 16,
+                                            color: isBalanced
+                                                ? const Color(0xFF10B981)
+                                                : const Color(0xFFD97706),
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Expanded(
+                                            child: Text(
+                                              desc,
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.w600,
+                                                fontSize: 13.5,
+                                                color: Color(0xFF1E293B),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      if (remark != null && remark.isNotEmpty) ...[
+                                        const SizedBox(height: 3),
+                                        Text(
+                                          'Remark / S/N: $remark',
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            fontStyle: FontStyle.italic,
+                                            color: Color(0xFF64748B),
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  );
+
+                                  if (isWide) {
+                                    return IntrinsicHeight(
+                                      child: Row(
+                                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                                        children: [
+                                          Expanded(
+                                            flex: 4,
+                                            child: Align(
+                                              alignment: Alignment.centerLeft,
+                                              child: titleSection,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 12),
+                                          SizedBox(width: 125, child: installBox),
+                                          const SizedBox(width: 10),
+                                          SizedBox(
+                                            width: canEditQty ? 155 : 125,
+                                            child: installedDisplayBox,
+                                          ),
+                                          const SizedBox(width: 10),
+                                          SizedBox(width: 125, child: balanceBox),
+                                        ],
+                                      ),
+                                    );
+                                  }
+
+                                  return Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      titleSection,
+                                      const SizedBox(height: 10),
+                                      IntrinsicHeight(
+                                        child: Row(
+                                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                                          children: [
+                                            Expanded(child: installBox),
+                                            const SizedBox(width: 8),
+                                            Expanded(
+                                              flex: canEditQty ? 2 : 1,
+                                              child: installedDisplayBox,
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Expanded(child: balanceBox),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  );
+                                },
+                              ),
+                            );
+                          }),
+                        const SizedBox(height: 6),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: step5Done
+                                ? const Color(0xFFECFDF5)
+                                : const Color(0xFFFFFBEB),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: step5Done
+                                  ? const Color(0xFFA7F3D0)
+                                  : const Color(0xFFFDE68A),
                             ),
-                          );
-                        }),
+                          ),
+                          child: LayoutBuilder(
+                            builder: (context, constraints) {
+                              final statusRow = Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Icon(
+                                    step5Done ? Icons.verified_outlined : Icons.lock_outline,
+                                    size: 18,
+                                    color: step5Done
+                                        ? const Color(0xFF047857)
+                                        : const Color(0xFFB45309),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      _dirtyInstalledQty
+                                          ? 'Unsaved quantity changes — tap Save to update Balance Qty.'
+                                          : (step5Done
+                                              ? (_isUnlockApproved(installation) && !_areAllItemsZero(items, isClosed)
+                                                  ? 'Admin unlock approved. Signatures, NOC & Completion unlocked.'
+                                                  : 'All items balanced (Balance Qty = 0). Signatures, Completion & NOC unlocked.')
+                                              : 'Signatures, Completion & NOC are locked until all Balance Qty = 0 (or Admin approves an unlock request).'),
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: step5Done
+                                            ? const Color(0xFF047857)
+                                            : const Color(0xFF92400E),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              );
+
+                              final saveBtn = canEditQty
+                                  ? ElevatedButton.icon(
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: _dirtyInstalledQty
+                                            ? const Color(0xFF0F172A)
+                                            : const Color(0xFF0284C7),
+                                        foregroundColor: Colors.white,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 14,
+                                          vertical: 10,
+                                        ),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(8),
+                                        ),
+                                      ),
+                                      onPressed: _isSavingInstalledQty
+                                          ? null
+                                          : () => _saveInstalledQuantities(installation, items),
+                                      icon: _isSavingInstalledQty
+                                          ? const SizedBox(
+                                              width: 14,
+                                              height: 14,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                                color: Colors.white,
+                                              ),
+                                            )
+                                          : const Icon(Icons.save_outlined, size: 16),
+                                      label: Text(
+                                        _isSavingInstalledQty
+                                            ? 'Saving...'
+                                            : 'Save Installed Qty',
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                    )
+                                  : null;
+
+                              if (constraints.maxWidth < 500) {
+                                return Column(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    statusRow,
+                                    if (saveBtn != null) ...[
+                                      const SizedBox(height: 10),
+                                      saveBtn,
+                                    ],
+                                  ],
+                                );
+                              }
+                              return Row(
+                                children: [
+                                  Expanded(child: statusRow),
+                                  if (saveBtn != null) ...[
+                                    const SizedBox(width: 12),
+                                    saveBtn,
+                                  ],
+                                ],
+                              );
+                            },
+                          ),
+                        ),
+                        _buildUnlockRequestPanel(
+                          installation: installation,
+                          items: items,
+                          isClosed: isClosed,
+                          isAdminUser: isAdminOnly,
+                        ),
                       ],
                     ),
                   ),
@@ -1077,26 +2562,63 @@ class _InstallationDetailsScreenState
                     ),
                     const Divider(height: 18),
 
-                    // 3. Technician Signature
-                    _buildSignatureVerificationRow(
-                      context: context,
-                      title: 'Technician Signature',
-                      signatureUrl: installation.technicianSignatureUrl,
-                      isClosed: isClosed || isManagerOnly,
-                      onTakeSignature: () =>
-                          _takeTechnicianSignature(installation),
-                    ),
-                    const Divider(height: 18),
-
-                    // 4. Customer Signature
-                    _buildSignatureVerificationRow(
-                      context: context,
-                      title: 'Customer Signature',
-                      signatureUrl: installation.customerSignatureUrl,
-                      isClosed: isClosed || isManagerOnly,
-                      onTakeSignature: () =>
-                          _takeCustomerSignature(installation),
-                    ),
+                    // 3 & 4. Signatures (locked until all Installed Items have Balance Qty = 0)
+                    Builder(builder: (context) {
+                      final items = _resolveInstalledItems(installation);
+                      final step5Done = _isStep5Satisfied(installation, items, isClosed);
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (!isClosed && !step5Done) ...[
+                            Container(
+                              width: double.infinity,
+                              margin: const EdgeInsets.only(bottom: 12),
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFFFBEB),
+                                borderRadius: BorderRadius.circular(8),
+                                border: Border.all(color: const Color(0xFFFDE68A)),
+                              ),
+                              child: const Row(
+                                children: [
+                                  Icon(Icons.lock_outline, size: 16, color: Color(0xFFB45309)),
+                                  SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      'Taking signatures is locked until all Installed Items reach Balance Qty = 0 and are saved.',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w500,
+                                        color: Color(0xFF92400E),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                          _buildSignatureVerificationRow(
+                            context: context,
+                            title: 'Technician Signature',
+                            signatureUrl: installation.technicianSignatureUrl,
+                            isClosed: isClosed || isManagerOnly,
+                            isLocked: !step5Done,
+                            onTakeSignature: () =>
+                                _takeTechnicianSignature(installation),
+                          ),
+                          const Divider(height: 18),
+                          _buildSignatureVerificationRow(
+                            context: context,
+                            title: 'Customer Signature',
+                            signatureUrl: installation.customerSignatureUrl,
+                            isClosed: isClosed || isManagerOnly,
+                            isLocked: !step5Done,
+                            onTakeSignature: () =>
+                                _takeCustomerSignature(installation),
+                          ),
+                        ],
+                      );
+                    }),
                   ],
                 ),
               ),
@@ -1197,28 +2719,42 @@ class _InstallationDetailsScreenState
 
             // Complete Action Button
             if (!isClosed)
-              SizedBox(
-                width: double.infinity,
-                height: 50,
-                child: ElevatedButton.icon(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF10B981),
-                    shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12)),
-                  ),
-                  icon: const Icon(Icons.check_circle_outline, color: Colors.white),
-                  label: const Text(
-                    'Mark Installation Completed',
-                    style: TextStyle(
-                      fontFamily: 'Inter',
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
+              Builder(builder: (context) {
+                final items = _resolveInstalledItems(installation);
+                final bool step5Done = _isStep5Satisfied(installation, items, isClosed);
+                final bool canComplete = step5Done && !isManagerOnly;
+                return SizedBox(
+                  width: double.infinity,
+                  height: 50,
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: canComplete
+                          ? const Color(0xFF10B981)
+                          : Colors.grey.shade400,
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12)),
+                    ),
+                    icon: Icon(
+                      canComplete ? Icons.check_circle_outline : Icons.lock_outline,
                       color: Colors.white,
                     ),
+                    label: Text(
+                      canComplete
+                          ? 'Mark Installation Completed'
+                          : 'Locked: Complete Installed Qty (Balance = 0)',
+                      style: const TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 15,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                    ),
+                    onPressed: canComplete
+                        ? () => _markAsCompleted(installation)
+                        : null,
                   ),
-                  onPressed: () => _markAsCompleted(installation),
-                ),
-              ),
+                );
+              }),
             const SizedBox(height: 40),
           ],
         ),
@@ -1304,6 +2840,7 @@ class _InstallationDetailsScreenState
     required String title,
     required String? signatureUrl,
     required bool isClosed,
+    bool isLocked = false,
     required VoidCallback onTakeSignature,
   }) {
     final hasSignature = signatureUrl != null && signatureUrl.isNotEmpty;
@@ -1317,25 +2854,33 @@ class _InstallationDetailsScreenState
             children: [
               Row(
                 children: [
-                  Text(
-                    title,
-                    style: const TextStyle(
-                      fontFamily: 'Inter',
-                      fontWeight: FontWeight.w600,
-                      fontSize: 13.5,
-                      color: Color(0xFF0F172A),
+                  Flexible(
+                    child: Text(
+                      title,
+                      style: const TextStyle(
+                        fontFamily: 'Inter',
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13.5,
+                        color: Color(0xFF0F172A),
+                      ),
                     ),
                   ),
                   const SizedBox(width: 6),
                   if (hasSignature)
                     const Icon(Icons.check_circle, size: 14, color: Color(0xFF10B981))
+                  else if (isLocked && !isClosed)
+                    const Icon(Icons.lock_outline, size: 14, color: Color(0xFFB45309))
                   else
                     const Icon(Icons.error_outline, size: 14, color: Color(0xFFF59E0B)),
                 ],
               ),
               const SizedBox(height: 2),
               Text(
-                hasSignature ? 'Digital signature captured' : 'Missing signature',
+                hasSignature
+                    ? 'Digital signature captured'
+                    : (isLocked && !isClosed
+                        ? 'Locked until all Balance Qty = 0'
+                        : 'Missing signature'),
                 style: TextStyle(
                   fontFamily: 'Inter',
                   fontSize: 12,
@@ -1366,24 +2911,30 @@ class _InstallationDetailsScreenState
         ],
         if (!isClosed)
           OutlinedButton(
-            onPressed: onTakeSignature,
+            onPressed: isLocked ? null : onTakeSignature,
             style: OutlinedButton.styleFrom(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               minimumSize: const Size(0, 32),
               side: BorderSide(
-                color: hasSignature ? Colors.grey.shade400 : const Color(0xFF0284C7),
+                color: isLocked
+                    ? Colors.grey.shade300
+                    : (hasSignature ? Colors.grey.shade400 : const Color(0xFF0284C7)),
               ),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(6),
               ),
             ),
             child: Text(
-              hasSignature ? 'Re-sign' : 'Take Signature',
+              isLocked
+                  ? 'Locked'
+                  : (hasSignature ? 'Re-sign' : 'Take Signature'),
               style: TextStyle(
                 fontFamily: 'Inter',
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
-                color: hasSignature ? const Color(0xFF0F172A) : const Color(0xFF0284C7),
+                color: isLocked
+                    ? Colors.grey.shade500
+                    : (hasSignature ? const Color(0xFF0F172A) : const Color(0xFF0284C7)),
               ),
             ),
           ),
@@ -1470,7 +3021,22 @@ class _InstallationDetailsScreenState
       return;
     }
 
-    final deal = await _resolveDealForInstallation(inst);
+    List<Map<String, dynamic>> allDeals = [];
+    if (inst.customerId.isNotEmpty) {
+      try {
+        final dealsRes = await supabase
+            .from('sales_pipelines')
+            .select('*, customers(*), products(*), quotations(*)')
+            .eq('customer_id', inst.customerId)
+            .isFilter('deleted_at', null)
+            .order('created_at', ascending: false);
+        allDeals = List<Map<String, dynamic>>.from(dealsRes as List? ?? []);
+      } catch (_) {}
+    }
+
+    final hasExplicitTag = RegExp(r'Deal ID:\s*([^\s\(\)\n]+)')
+        .hasMatch(inst.notes ?? '');
+    final deal = await _resolveDealForInstallation(inst, prefetchedDeals: allDeals);
     QgNocDocument? noc;
     if (deal != null && deal['id'] != null) {
       final dealId = deal['id'].toString();
@@ -1482,6 +3048,8 @@ class _InstallationDetailsScreenState
 
     if (mounted) {
       setState(() {
+        _customerDeals = allDeals;
+        _hasExplicitDealTag = hasExplicitTag;
         _associatedDeal = deal;
         _nocDoc = noc;
         _loadingNoc = false;
@@ -1489,7 +3057,10 @@ class _InstallationDetailsScreenState
     }
   }
 
-  Future<Map<String, dynamic>?> _resolveDealForInstallation(Installation installation) async {
+  Future<Map<String, dynamic>?> _resolveDealForInstallation(
+    Installation installation, {
+    List<Map<String, dynamic>>? prefetchedDeals,
+  }) async {
     final supabase = ref.read(supabaseClientProvider);
     final notes = installation.notes ?? '';
 
@@ -1536,26 +3107,75 @@ class _InstallationDetailsScreenState
 
     if (installation.customerId.isNotEmpty) {
       try {
-        final res = await supabase
-            .from('sales_pipelines')
-            .select('*, customers(*), products(*), quotations(*)')
-            .eq('customer_id', installation.customerId)
-            .isFilter('deleted_at', null)
-            .order('created_at', ascending: false);
-        final list = List<Map<String, dynamic>>.from(res as List? ?? []);
+        final list = prefetchedDeals ??
+            List<Map<String, dynamic>>.from((await supabase
+                    .from('sales_pipelines')
+                    .select('*, customers(*), products(*), quotations(*)')
+                    .eq('customer_id', installation.customerId)
+                    .isFilter('deleted_at', null)
+                    .order('created_at', ascending: false)) as List? ??
+                []);
         if (list.length == 1) return list.first;
         if (list.length > 1) {
-          if (installation.productName != null && installation.productName!.isNotEmpty) {
-            final pClean = installation.productName!.toLowerCase().trim();
-            for (final d in list) {
-              final prodMap = d['products'] as Map?;
-              final pName = (prodMap?['name'] ?? '').toString().toLowerCase();
-              if (pName.isNotEmpty && (pName.contains(pClean) || pClean.contains(pName))) {
-                return d;
+          // Exclude deals already explicitly claimed by OTHER installation tickets
+          final claimedDealKeys = <String>{};
+          try {
+            final otherInsts = await supabase
+                .from('installations')
+                .select('id, notes')
+                .eq('customer_id', installation.customerId);
+            for (final raw in (otherInsts as List? ?? [])) {
+              final row = raw as Map;
+              if (row['id']?.toString() == installation.id) continue;
+              final n = row['notes']?.toString() ?? '';
+              final m = RegExp(
+                r'Deal ID:\s*([^\s\(\)\n]+)(?:\s*\(([0-9a-fA-F-]{36})\))?',
+              ).firstMatch(n);
+              if (m != null) {
+                final c1 = m.group(1)?.trim().toLowerCase();
+                final c2 = m.group(2)?.trim().toLowerCase();
+                if (c1 != null && c1.isNotEmpty) claimedDealKeys.add(c1);
+                if (c2 != null && c2.isNotEmpty) claimedDealKeys.add(c2);
               }
             }
+          } catch (_) {}
+
+          final unclaimed = list.where((d) {
+            final idLow = d['id']?.toString().toLowerCase() ?? '';
+            final numLow = d['deal_id']?.toString().toLowerCase() ?? '';
+            return !claimedDealKeys.contains(idLow) &&
+                (numLow.isEmpty || !claimedDealKeys.contains(numLow));
+          }).toList();
+
+          final pool = unclaimed.isNotEmpty ? unclaimed : list;
+
+          if (installation.productName != null && installation.productName!.isNotEmpty) {
+            final pClean = installation.productName!.toLowerCase().trim();
+            final prodMatches = pool.where((d) {
+              final prodMap = d['products'] as Map?;
+              final pName = (prodMap?['name'] ?? '').toString().toLowerCase();
+              return pName.isNotEmpty &&
+                  (pName.contains(pClean) || pClean.contains(pName));
+            }).toList();
+            if (prodMatches.length == 1) return prodMatches.first;
+            if (prodMatches.isNotEmpty) {
+              for (final d in prodMatches) {
+                final dt = DateTime.tryParse(d['created_at']?.toString() ?? '');
+                if (dt != null && !dt.isAfter(installation.createdAt)) {
+                  return d;
+                }
+              }
+              return prodMatches.first;
+            }
           }
-          return list.first;
+
+          for (final d in pool) {
+            final dt = DateTime.tryParse(d['created_at']?.toString() ?? '');
+            if (dt != null && !dt.isAfter(installation.createdAt)) {
+              return d;
+            }
+          }
+          return pool.first;
         }
       } catch (_) {}
     }
@@ -1563,6 +3183,24 @@ class _InstallationDetailsScreenState
   }
 
   Future<void> _takeNocSignatures(Installation installation) async {
+    final isClosed = installation.status == 'closed' ||
+        installation.status == 'resolved' ||
+        installation.status == 'completed';
+    final items = _resolveInstalledItems(installation);
+    if (!_isStep5Satisfied(installation, items, isClosed)) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'NOC locked: Save Installed Qty until all Balance Qty = 0 first.',
+            ),
+            backgroundColor: Colors.orange,
+          ),
+        );
+      }
+      return;
+    }
+
     if (_isPdfActionBusy) return;
     setState(() => _isPdfActionBusy = true);
     try {
@@ -1985,6 +3623,17 @@ class _InstallationDetailsScreenState
   }
 
   Widget _buildNocSection(Installation installation) {
+    final isClosed = installation.status == 'closed' ||
+        installation.status == 'resolved' ||
+        installation.status == 'completed';
+    final items = _resolveInstalledItems(installation);
+    final bool step5Done = _isStep5Satisfied(installation, items, isClosed);
+    final dealNum = _associatedDeal?['deal_id']?.toString().trim();
+    final dealProd = (_associatedDeal?['products'] is Map)
+        ? _associatedDeal!['products']['name']?.toString().trim()
+        : null;
+    final canSwitchDeal = _customerDeals.length > 1 && !isClosed && _nocDoc == null;
+
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(16),
@@ -1999,26 +3648,27 @@ class _InstallationDetailsScreenState
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  Icon(
-                    _nocDoc != null ? Icons.verified : Icons.assignment_outlined,
-                    color: _nocDoc != null ? const Color(0xFF10B981) : const Color(0xFF0284C7),
-                    size: 20,
+              Icon(
+                _nocDoc != null
+                    ? Icons.verified
+                    : (step5Done ? Icons.assignment_outlined : Icons.lock_outline),
+                color: _nocDoc != null
+                    ? const Color(0xFF10B981)
+                    : (step5Done ? const Color(0xFF0284C7) : const Color(0xFFB45309)),
+                size: 20,
+              ),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'No Objection Certificate (NOC)',
+                  style: TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF0F172A),
                   ),
-                  const SizedBox(width: 8),
-                  const Text(
-                    'No Objection Certificate (NOC)',
-                    style: TextStyle(
-                      fontFamily: 'Inter',
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFF0F172A),
-                    ),
-                  ),
-                ],
+                ),
               ),
               if (_loadingNoc)
                 const SizedBox(
@@ -2044,97 +3694,194 @@ class _InstallationDetailsScreenState
                 ),
             ],
           ),
+          if (_associatedDeal != null || _customerDeals.length > 1) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (_associatedDeal != null)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEEF2FF),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: const Color(0xFFC7D2FE)),
+                    ),
+                    child: Text(
+                      'Deal: ${dealNum?.isNotEmpty == true ? dealNum : _associatedDeal!['id']}${dealProd?.isNotEmpty == true ? ' • $dealProd' : ''}',
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF3730A3),
+                      ),
+                    ),
+                  ),
+                if (canSwitchDeal)
+                  TextButton.icon(
+                    onPressed: () => _selectDealForInstallation(installation),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      minimumSize: const Size(0, 28),
+                    ),
+                    icon: const Icon(Icons.swap_horiz, size: 15),
+                    label: Text(
+                      _hasExplicitDealTag ? 'Switch Deal' : 'Confirm Deal',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+              ],
+            ),
+          ],
           const SizedBox(height: 8),
           Text(
             _nocDoc != null
                 ? 'Certificate No: ${_nocDoc!.nocNumber} • Both Customer & Technician signatures verified and printed on certificate.'
-                : 'Capture customer & technician signatures to generate the official NOC for this deal.',
-            style: const TextStyle(fontSize: 12, color: Color(0xFF64748B), height: 1.4),
+                : (step5Done
+                    ? 'Capture customer & technician signatures to generate the official NOC for this deal.'
+                    : 'Locked: Complete & save Installed Qty (all Balance Qty = 0) before taking NOC signatures & generating the certificate.'),
+            style: TextStyle(
+              fontSize: 12,
+              color: _nocDoc == null && !step5Done
+                  ? const Color(0xFFB45309)
+                  : const Color(0xFF64748B),
+              fontWeight: _nocDoc == null && !step5Done ? FontWeight.w500 : FontWeight.normal,
+              height: 1.4,
+            ),
           ),
           if (_nocDoc != null) ...[
             const SizedBox(height: 10),
-            Row(
+            Wrap(
+              spacing: 14,
+              runSpacing: 6,
               children: [
-                const Icon(Icons.person_pin_circle_outlined, size: 14, color: Color(0xFF64748B)),
-                const SizedBox(width: 4),
-                Text(
-                  'Signatory: ${_nocDoc!.customerSignatoryName?.isNotEmpty == true ? _nocDoc!.customerSignatoryName! : _nocDoc!.customerName}',
-                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF334155)),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.person_pin_circle_outlined, size: 14, color: Color(0xFF64748B)),
+                    const SizedBox(width: 4),
+                    Text(
+                      'Signatory: ${_nocDoc!.customerSignatoryName?.isNotEmpty == true ? _nocDoc!.customerSignatoryName! : _nocDoc!.customerName}',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF334155)),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 14),
-                const Icon(Icons.engineering_outlined, size: 14, color: Color(0xFF64748B)),
-                const SizedBox(width: 4),
-                Text(
-                  'Tech: ${_nocDoc!.technicianName?.isNotEmpty == true ? _nocDoc!.technicianName! : (installation.technicianName ?? 'Technician')}',
-                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF334155)),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.engineering_outlined, size: 14, color: Color(0xFF64748B)),
+                    const SizedBox(width: 4),
+                    Text(
+                      'Tech: ${_nocDoc!.technicianName?.isNotEmpty == true ? _nocDoc!.technicianName! : (installation.technicianName ?? 'Technician')}',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xFF334155)),
+                    ),
+                  ],
                 ),
               ],
             ),
           ],
           const SizedBox(height: 14),
           if (_nocDoc != null)
-            Row(
-              children: [
-                Expanded(
-                  child: ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF0284C7),
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                    ),
-                    icon: const Icon(Icons.picture_as_pdf, color: Colors.white, size: 18),
-                    label: const Text('Preview NOC', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                    onPressed: _isPdfActionBusy ? null : () => _previewNoc(_nocDoc!),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final isNarrow = constraints.maxWidth < 380;
+                final previewBtn = ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF0284C7),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF10B981),
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                    ),
-                    icon: const Icon(Icons.share, color: Colors.white, size: 18),
-                    label: const Text('Share NOC', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                    onPressed: _isPdfActionBusy ? null : () => _shareNoc(_nocDoc!),
+                  icon: const Icon(Icons.picture_as_pdf, color: Colors.white, size: 18),
+                  label: const Text('Preview NOC', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                  onPressed: _isPdfActionBusy ? null : () => _previewNoc(_nocDoc!),
+                );
+                final shareBtn = ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF10B981),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   ),
-                ),
-                const SizedBox(width: 8),
-                OutlinedButton(
+                  icon: const Icon(Icons.share, color: Colors.white, size: 18),
+                  label: const Text('Share NOC', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                  onPressed: _isPdfActionBusy ? null : () => _shareNoc(_nocDoc!),
+                );
+                final editBtn = OutlinedButton(
                   style: OutlinedButton.styleFrom(
                     padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                     side: const BorderSide(color: Color(0xFFCBD5E1)),
                   ),
-                  onPressed: _isPdfActionBusy ? null : () => _takeNocSignatures(installation),
-                  child: const Icon(Icons.edit_outlined, size: 18, color: Color(0xFF475569)),
-                ),
-              ],
+                  onPressed: (_isPdfActionBusy || !step5Done)
+                      ? null
+                      : () => _takeNocSignatures(installation),
+                  child: Icon(
+                    step5Done ? Icons.edit_outlined : Icons.lock_outline,
+                    size: 18,
+                    color: step5Done ? const Color(0xFF475569) : Colors.grey.shade400,
+                  ),
+                );
+
+                if (isNarrow) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      previewBtn,
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(child: shareBtn),
+                          const SizedBox(width: 8),
+                          editBtn,
+                        ],
+                      ),
+                    ],
+                  );
+                }
+                return Row(
+                  children: [
+                    Expanded(child: previewBtn),
+                    const SizedBox(width: 8),
+                    Expanded(child: shareBtn),
+                    const SizedBox(width: 8),
+                    editBtn,
+                  ],
+                );
+              },
             )
           else
             SizedBox(
               width: double.infinity,
               child: ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF4F46E5),
+                  backgroundColor: step5Done
+                      ? const Color(0xFF4F46E5)
+                      : Colors.grey.shade400,
                   foregroundColor: Colors.white,
                   padding: const EdgeInsets.symmetric(vertical: 13),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                 ),
-                icon: const Icon(Icons.draw_rounded, color: Colors.white, size: 18),
-                label: const Text(
-                  'Take NOC Signatures & Generate',
-                  style: TextStyle(
+                icon: Icon(
+                  step5Done ? Icons.draw_rounded : Icons.lock_outline,
+                  color: Colors.white,
+                  size: 18,
+                ),
+                label: Text(
+                  step5Done
+                      ? 'Take NOC Signatures & Generate'
+                      : 'Locked: Save All Balance Qty = 0 First',
+                  style: const TextStyle(
                     fontFamily: 'Inter',
                     fontSize: 14,
                     fontWeight: FontWeight.bold,
                     color: Colors.white,
                   ),
                 ),
-                onPressed: _isPdfActionBusy ? null : () => _takeNocSignatures(installation),
+                onPressed: (_isPdfActionBusy || !step5Done)
+                    ? null
+                    : () => _takeNocSignatures(installation),
               ),
             ),
         ],

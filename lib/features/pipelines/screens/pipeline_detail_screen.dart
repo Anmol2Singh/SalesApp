@@ -146,6 +146,7 @@ class PipelineDetailScreen extends ConsumerWidget {
         ],
       ),
       body: pipelineAsync.when(
+        skipLoadingOnReload: true,
         data: (pipeline) => _PipelineDetailContent(
           pipeline: pipeline,
           userRole: profile?.primaryRole,
@@ -409,6 +410,8 @@ class _PipelineDetailContentState
   late final ScrollController _middleScrollController;
   late final ScrollController _rightScrollController;
   bool? _liveWorkProgressComplete;
+  bool _isSyncingCompletionStatus = false;
+  PipelineStatus? _lastAutoSyncedStatus;
 
   @override
   void initState() {
@@ -416,6 +419,18 @@ class _PipelineDetailContentState
     _leftScrollController = ScrollController();
     _middleScrollController = ScrollController();
     _rightScrollController = ScrollController();
+  }
+
+  @override
+  void didUpdateWidget(covariant _PipelineDetailContent oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.pipeline.id != widget.pipeline.id) {
+      _liveWorkProgressComplete = null;
+      _isSyncingCompletionStatus = false;
+      _lastAutoSyncedStatus = null;
+    } else if (oldWidget.pipeline.status != widget.pipeline.status) {
+      _lastAutoSyncedStatus = widget.pipeline.status;
+    }
   }
 
   void _onWorkProgressEvaluated(bool isComplete) {
@@ -444,36 +459,63 @@ class _PipelineDetailContentState
     final userRole = widget.userRole;
     final profile = ref.watch(currentProfileProvider);
     final allDealStepsFilled = _checkAllStepsCompleted(pipeline);
-    final asyncWorkDone =
-        ref.watch(workProgressCompleteProvider(pipeline.id)).valueOrNull ??
-            false;
-    final isWorkProgress100 = _liveWorkProgressComplete ?? asyncWorkDone;
+    final asyncWorkState = ref.watch(workProgressCompleteProvider(pipeline.id));
+    final bool hasEvaluatedWorkProgress =
+        _liveWorkProgressComplete != null || asyncWorkState.hasValue;
+    final bool isWorkProgress100 =
+        _liveWorkProgressComplete ?? asyncWorkState.valueOrNull ?? false;
     final isDealCompleted = allDealStepsFilled && isWorkProgress100;
 
-    // Automatically sync completed status to DB ONLY after BOTH work and deal progress reach 100%
-    if (isDealCompleted && pipeline.status != PipelineStatus.completed) {
-      Future.microtask(() async {
-        try {
-          final db = ref.read(supabaseClientProvider);
-          await db.from('sales_pipelines').update({
-            'current_step': 'completed',
-            'status': 'completed',
-          }).eq('id', pipeline.id);
-          ref.invalidate(pipelineDetailProvider(pipeline.id));
-        } catch (_) {}
-      });
-    } else if (!isDealCompleted &&
-        pipeline.status == PipelineStatus.completed) {
-      // Revert premature completed status in DB if work progress is not 100%
-      Future.microtask(() async {
-        try {
-          final db = ref.read(supabaseClientProvider);
-          await db.from('sales_pipelines').update({
-            'status': 'in_progress',
-          }).eq('id', pipeline.id);
-          ref.invalidate(pipelineDetailProvider(pipeline.id));
-        } catch (_) {}
-      });
+    // Automatically sync completed status to DB ONLY after BOTH work and deal progress
+    // have resolved — preventing false reverts during provider reloads / AsyncLoading.
+    if (hasEvaluatedWorkProgress && !_isSyncingCompletionStatus) {
+      if (isDealCompleted &&
+          pipeline.status != PipelineStatus.completed &&
+          _lastAutoSyncedStatus != PipelineStatus.completed) {
+        _isSyncingCompletionStatus = true;
+        _lastAutoSyncedStatus = PipelineStatus.completed;
+        Future.microtask(() async {
+          try {
+            final db = ref.read(supabaseClientProvider);
+            await db.from('sales_pipelines').update({
+              'current_step': 'completed',
+              'status': 'completed',
+            }).eq('id', pipeline.id);
+            if (mounted) {
+              ref.invalidate(pipelineDetailProvider(pipeline.id));
+            }
+          } catch (_) {
+            _lastAutoSyncedStatus = null;
+          } finally {
+            if (mounted) {
+              _isSyncingCompletionStatus = false;
+            }
+          }
+        });
+      } else if (!isDealCompleted &&
+          pipeline.status == PipelineStatus.completed &&
+          _lastAutoSyncedStatus != PipelineStatus.inProgress) {
+        _isSyncingCompletionStatus = true;
+        _lastAutoSyncedStatus = PipelineStatus.inProgress;
+        // Revert premature completed status in DB if work progress is genuinely not 100%
+        Future.microtask(() async {
+          try {
+            final db = ref.read(supabaseClientProvider);
+            await db.from('sales_pipelines').update({
+              'status': 'in_progress',
+            }).eq('id', pipeline.id);
+            if (mounted) {
+              ref.invalidate(pipelineDetailProvider(pipeline.id));
+            }
+          } catch (_) {
+            _lastAutoSyncedStatus = null;
+          } finally {
+            if (mounted) {
+              _isSyncingCompletionStatus = false;
+            }
+          }
+        });
+      }
     }
 
     return LayoutBuilder(

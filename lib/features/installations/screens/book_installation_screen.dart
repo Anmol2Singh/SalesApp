@@ -16,6 +16,7 @@ import '../../../features/customers/providers/customers_provider.dart';
 import '../../../core/models/customer.dart';
 import '../../../core/providers/supabase_provider.dart';
 import '../../../features/auth/providers/auth_provider.dart';
+import '../../../core/models/profile.dart';
 import '../../../core/models/user_role.dart';
 import '../../../core/services/storage_service.dart';
 import '../../../core/widgets/searchable_dropdown.dart';
@@ -59,6 +60,43 @@ class _BookInstallationScreenState
 
   final Map<String, TextEditingController> _itemQtyControllers = {};
   Map<String, Map<String, int>> _previousInstalledCounts = {};
+  List<Map<String, dynamic>> _customerInstallations = [];
+  int _customerDealsCount = 0;
+
+  bool _isAdminUser(Profile? profile) {
+    if (profile == null) return false;
+    return profile.roles.any((r) => r.isAdminEquivalent) ||
+        profile.primaryRole.isAdminEquivalent;
+  }
+
+  List<Map<String, dynamic>> _getOngoingTicketsForDeal(
+    Map<String, dynamic>? deal, {
+    List<Map<String, dynamic>>? overrideInstallations,
+  }) {
+    if (deal == null) return const [];
+    final pipeId = deal['id']?.toString() ?? '';
+    if (pipeId.isEmpty) return const [];
+    final dealNum = deal['deal_id']?.toString();
+    final prodName = deal['products']?['name']?.toString();
+    final rawDt = deal['created_at'];
+    final DateTime? dealCreatedAt = rawDt is DateTime
+        ? rawDt
+        : (rawDt != null ? DateTime.tryParse(rawDt.toString()) : null);
+
+    final matched = WorkProgressService.resolveAllInstallationsForPipeline(
+      installations: overrideInstallations ?? _customerInstallations,
+      pipelineId: pipeId,
+      dealNumber: dealNum,
+      productName: prodName,
+      dealCreatedAt: dealCreatedAt,
+      customerHasMultipleDeals: _customerDealsCount > 1,
+    );
+
+    return matched.where((t) {
+      final st = (t['status']?.toString() ?? '').toLowerCase().trim();
+      return st != 'resolved' && st != 'closed' && st != 'completed';
+    }).toList();
+  }
 
   @override
   void initState() {
@@ -184,6 +222,8 @@ class _BookInstallationScreenState
       _selectedDeal = null;
       _selectedProduct = null;
       _previousInstalledCounts = {};
+      _customerInstallations = [];
+      _customerDealsCount = 0;
       _clearItemQtyControllers();
     });
 
@@ -203,11 +243,14 @@ class _BookInstallationScreenState
 
       final prevInstRes = await supabase
           .from('installations')
-          .select('id, notes, created_at')
-          .eq('customer_id', customer.id);
+          .select('id, ticket_number, status, product_name, title, notes, created_at')
+          .eq('customer_id', customer.id)
+          .order('created_at', ascending: false);
 
-      final prevMap =
-          _parsePreviousInstalledItems((prevInstRes as List<dynamic>?) ?? []);
+      final instMaps = ((prevInstRes as List<dynamic>?) ?? [])
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
+      final prevMap = _parsePreviousInstalledItems(instMaps);
 
       if (mounted) {
         final pipelines = (res as List)
@@ -296,6 +339,8 @@ class _BookInstallationScreenState
         setState(() {
           _customerCompletedDeals = completedDeals;
           _previousInstalledCounts = prevMap;
+          _customerInstallations = instMaps;
+          _customerDealsCount = pipelines.length;
           if (autoDeal != null) {
             _selectedDeal = autoDeal;
             final prodName = autoDeal['products']?['name'] ?? 'System';
@@ -398,6 +443,42 @@ class _BookInstallationScreenState
       );
       return;
     }
+
+    final isAdminUser = _isAdminUser(profile);
+    // Live server-side check so concurrent bookings cannot bypass the ongoing lock.
+    try {
+      final latestInst = await ref
+          .read(supabaseClientProvider)
+          .from('installations')
+          .select('id, ticket_number, status, product_name, title, notes, created_at')
+          .eq('customer_id', _selectedCustomer!.id)
+          .order('created_at', ascending: false);
+      final latestMaps = (latestInst as List<dynamic>)
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
+      if (mounted) {
+        setState(() => _customerInstallations = latestMaps);
+      }
+      final ongoing = _getOngoingTicketsForDeal(
+        _selectedDeal,
+        overrideInstallations: latestMaps,
+      );
+      if (ongoing.isNotEmpty && !isAdminUser) {
+        final ticketNo = ongoing.first['ticket_number']?.toString() ?? 'Active';
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Ongoing installation ($ticketNo) is still in progress for this deal. Complete it first or ask an Admin to create a new ticket.',
+              ),
+              backgroundColor: Colors.red.shade700,
+            ),
+          );
+        }
+        return;
+      }
+    } catch (_) {}
+    if (!mounted) return;
 
     if (isTech && profile != null) {
       _selectedTechnician = TechnicianInfo(
@@ -756,6 +837,7 @@ class _BookInstallationScreenState
                             });
                           },
                         ),
+                      _buildOngoingInstallationNotice(),
                       _buildQuotationItemsSection(),
                     ],
                   ),
@@ -1100,31 +1182,101 @@ class _BookInstallationScreenState
             const SizedBox(height: 24),
 
             // Submit Button
-            SizedBox(
-              width: double.infinity,
-              height: 50,
-              child: ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF0F172A),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12)),
-                ),
-                onPressed: _isSubmitting ? null : _submitInstallation,
-                child: _isSubmitting
-                    ? const CircularProgressIndicator(color: Colors.white)
-                    : const Text(
-                        'Submit Installation',
-                        style: TextStyle(
-                          fontFamily: 'Inter',
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.white,
-                        ),
-                      ),
-              ),
+            Builder(
+              builder: (context) {
+                final profile = ref.watch(currentProfileProvider);
+                final bool isBlockedByOngoing = !_isAdminUser(profile) &&
+                    _getOngoingTicketsForDeal(_selectedDeal).isNotEmpty;
+                return SizedBox(
+                  width: double.infinity,
+                  height: 50,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: isBlockedByOngoing
+                          ? Colors.grey.shade400
+                          : const Color(0xFF0F172A),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12)),
+                    ),
+                    onPressed: (_isSubmitting || isBlockedByOngoing)
+                        ? null
+                        : _submitInstallation,
+                    child: _isSubmitting
+                        ? const CircularProgressIndicator(color: Colors.white)
+                        : Text(
+                            isBlockedByOngoing
+                                ? 'Locked: Ongoing Installation In Progress'
+                                : 'Submit Installation',
+                            style: const TextStyle(
+                              fontFamily: 'Inter',
+                              fontSize: 15,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.white,
+                            ),
+                          ),
+                  ),
+                );
+              },
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildOngoingInstallationNotice() {
+    if (_selectedDeal == null) return const SizedBox.shrink();
+    final ongoing = _getOngoingTicketsForDeal(_selectedDeal);
+    if (ongoing.isEmpty) return const SizedBox.shrink();
+
+    final profile = ref.watch(currentProfileProvider);
+    final isAdminUser = _isAdminUser(profile);
+    final first = ongoing.first;
+    final ticketNo = first['ticket_number']?.toString() ?? 'Ticket';
+    final status = (first['status']?.toString() ?? 'assigned').toUpperCase();
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: isAdminUser
+            ? const Color(0xFFFFFBEB)
+            : const Color(0xFFFEF2F2),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: isAdminUser
+              ? const Color(0xFFFDE68A)
+              : const Color(0xFFFECACA),
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            isAdminUser ? Icons.admin_panel_settings_outlined : Icons.lock_outline,
+            size: 20,
+            color: isAdminUser
+                ? const Color(0xFFB45309)
+                : const Color(0xFFB91C1C),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              isAdminUser
+                  ? 'Admin Override: Ongoing installation #$ticketNo ($status) is active for this deal. As Admin, you can still create another ticket.'
+                  : 'Booking Locked: Ongoing installation #$ticketNo ($status) is already in progress for this deal. You cannot create a new installation ticket until it is completed (or created by an Admin).',
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500,
+                color: isAdminUser
+                    ? const Color(0xFF92400E)
+                    : const Color(0xFF991B1B),
+                height: 1.35,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

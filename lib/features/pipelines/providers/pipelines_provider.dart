@@ -500,15 +500,27 @@ final singleDealStreamProvider =
     } catch (_) {}
   });
 
+  bool isInitialSnapshot = true;
+  String? lastSnapshotKey;
+
   return supabase
       .from('sales_pipelines')
       .stream(primaryKey: ['id'])
       .eq('id', pipelineId)
       .map((events) {
         if (events.isNotEmpty) {
-          ref.invalidate(pipelineDetailProvider(pipelineId));
-          ref.invalidate(workflowStepsProvider(pipelineId));
-          return events.first;
+          final first = events.first;
+          final snapshotKey =
+              '${first['updated_at']}|${first['status']}|${first['current_step']}|${first['notes']}|${first['steps_config']}';
+          if (isInitialSnapshot) {
+            isInitialSnapshot = false;
+            lastSnapshotKey = snapshotKey;
+          } else if (lastSnapshotKey != snapshotKey) {
+            lastSnapshotKey = snapshotKey;
+            ref.invalidate(pipelineDetailProvider(pipelineId));
+            ref.invalidate(workflowStepsProvider(pipelineId));
+          }
+          return first;
         }
         return null;
       });

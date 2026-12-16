@@ -86,3 +86,6 @@ google-services.json
 
 #text files
 *.txt
+
+release.bat
+release.ps1

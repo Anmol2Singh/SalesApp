@@ -45,6 +45,7 @@ class NotificationBackendHelper {
     required String type,
     String? relatedPipelineId,
     String? relatedAmcId,
+    bool allowDuplicate = false,
   }) async {
     try {
       // Include service_head for installation, complaints, and boq targeted alerts
@@ -88,6 +89,7 @@ class NotificationBackendHelper {
           type: type,
           relatedPipelineId: relatedPipelineId,
           relatedAmcId: relatedAmcId,
+          allowDuplicate: allowDuplicate,
         );
       }
     } catch (e) {
@@ -103,25 +105,28 @@ class NotificationBackendHelper {
     required String type,
     String? relatedPipelineId,
     String? relatedAmcId,
+    bool allowDuplicate = false,
   }) async {
     try {
-      // Prevent repeated notifications for same user
-      var check = supabase
-          .from('notifications')
-          .select('id')
-          .eq('user_id', userId)
-          .eq('title', title);
+      if (!allowDuplicate) {
+        // Prevent repeated notifications for same user
+        var check = supabase
+            .from('notifications')
+            .select('id')
+            .eq('user_id', userId)
+            .eq('title', title);
 
-      if (relatedPipelineId != null) {
-        check = check.eq('related_pipeline_id', relatedPipelineId);
-      } else {
-        check = check.eq('body', body);
-      }
+        if (relatedPipelineId != null) {
+          check = check.eq('related_pipeline_id', relatedPipelineId);
+        } else {
+          check = check.eq('body', body);
+        }
 
-      final existing = await check.limit(1);
-      if (existing.isNotEmpty) {
-        debugPrint('Skipping duplicate notification for user $userId: $title');
-        return;
+        final existing = await check.limit(1);
+        if (existing.isNotEmpty) {
+          debugPrint('Skipping duplicate notification for user $userId: $title');
+          return;
+        }
       }
 
       await supabase.from('notifications').insert({

@@ -238,6 +238,25 @@ class InstallationsNotifier extends StateNotifier<List<Installation>> {
     } catch (_) {}
   }
 
+  Future<void> updateNotes(String installationId, String notes) async {
+    state = state.map((i) {
+      if (i.id == installationId) {
+        return i.copyWith(notes: notes);
+      }
+      return i;
+    }).toList();
+
+    try {
+      final supabase = ref.read(supabaseClientProvider);
+      await supabase.from('installations').update({
+        'notes': notes,
+      }).eq('id', installationId);
+    } catch (e) {
+      debugPrint('Error updating installation notes in DB: $e');
+      rethrow;
+    }
+  }
+
   Future<void> updateAfterPhoto(String installationId, String photoUrl) async {
     String? publicUrl = photoUrl;
     try {

@@ -462,7 +462,11 @@ class QgNocRepository {
     String? technicianName,
   }) async {
     final client = Supabase.instance.client;
-    final pipelineId = dealId ?? '00000000-0000-0000-0000-000000000000';
+    final cleanDealId = dealId?.trim() ?? '';
+    if (cleanDealId.isEmpty || cleanDealId == '00000000-0000-0000-0000-000000000000') {
+      throw ArgumentError('A valid Deal ID is required to issue a deal-specific NOC.');
+    }
+    final pipelineId = cleanDealId;
 
     final payload = {
       'status': 'issued',

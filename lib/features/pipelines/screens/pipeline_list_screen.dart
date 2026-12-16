@@ -145,7 +145,11 @@ class _PipelineListScreenState extends ConsumerState<PipelineListScreen> {
             }
           },
         ),
-        title: Text(canViewAll ? 'All Deals' : 'My Deals'),
+        title: Text(
+          canViewAll ? 'All Deals' : 'My Deals',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
         actions: [
           const SyncStatusIndicator(),
           Consumer(

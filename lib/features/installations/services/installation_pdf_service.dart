@@ -159,8 +159,25 @@ class InstallationPdfService {
     final generatedByName = await PdfService.resolveCurrentUserName();
 
     final installedItems = await resolveInstallationItems(installation);
+    Map<String, dynamic>? unlockRequest;
+    final unlockMatch = RegExp(r'\[UNLOCK_REQUEST:(\{.*?\})\]')
+        .firstMatch(installation.notes ?? '');
+    if (unlockMatch != null) {
+      try {
+        final parsed = jsonDecode(unlockMatch.group(1)!);
+        if (parsed is Map) {
+          unlockRequest = Map<String, dynamic>.from(parsed);
+        }
+      } catch (_) {}
+    }
+    final partialReason = unlockRequest?['request_note']?.toString().trim() ?? '';
+    final unlockApprovedBy =
+        unlockRequest?['reviewed_by_name']?.toString().trim() ?? '';
+    final unlockStatus = unlockRequest?['status']?.toString().trim() ?? '';
+
     final cleanNotes = (installation.notes ?? '')
         .replaceAll(RegExp(r'\[INSTALLED_ITEMS:.*?\]', dotAll: true), '')
+        .replaceAll(RegExp(r'\[UNLOCK_REQUEST:\{.*?\}\]'), '')
         .replaceAll(RegExp(r'Installed Items:[^\n]+(\n)?'), '')
         .replaceAll(RegExp(r'Deal ID:[^\n]+(\n)?'), '')
         .trim();
@@ -304,6 +321,41 @@ class InstallationPdfService {
                 ],
               ),
             ),
+            if (partialReason.isNotEmpty) ...[
+              pw.SizedBox(height: 10),
+              pw.Container(
+                width: double.infinity,
+                padding: const pw.EdgeInsets.all(10),
+                decoration: pw.BoxDecoration(
+                  color: PdfColor.fromHex('#FFFBEB'),
+                  border: pw.Border.all(color: PdfColor.fromHex('#FDE68A')),
+                  borderRadius: const pw.BorderRadius.all(pw.Radius.circular(6)),
+                ),
+                child: pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    pw.Text(
+                      unlockStatus == 'approved' && unlockApprovedBy.isNotEmpty
+                          ? 'PARTIAL COMPLETION REASON (APPROVED BY ${unlockApprovedBy.toUpperCase()})'
+                          : 'PARTIAL COMPLETION REASON',
+                      style: pw.TextStyle(
+                        fontSize: 8.5,
+                        fontWeight: pw.FontWeight.bold,
+                        color: PdfColor.fromHex('#92400E'),
+                      ),
+                    ),
+                    pw.SizedBox(height: 4),
+                    pw.Text(
+                      partialReason,
+                      style: pw.TextStyle(
+                        fontSize: 9,
+                        color: PdfColor.fromHex('#1E293B'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             pw.SizedBox(height: 12),
 
             // Details Section
@@ -449,6 +501,41 @@ class InstallationPdfService {
                 ],
               ),
             ),
+            if (partialReason.isNotEmpty) ...[
+              pw.SizedBox(height: 10),
+              pw.Container(
+                width: double.infinity,
+                padding: const pw.EdgeInsets.all(10),
+                decoration: pw.BoxDecoration(
+                  color: PdfColor.fromHex('#FFFBEB'),
+                  border: pw.Border.all(color: PdfColor.fromHex('#FDE68A')),
+                  borderRadius: const pw.BorderRadius.all(pw.Radius.circular(6)),
+                ),
+                child: pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    pw.Text(
+                      unlockStatus == 'approved' && unlockApprovedBy.isNotEmpty
+                          ? 'PARTIAL COMPLETION REASON (APPROVED BY ${unlockApprovedBy.toUpperCase()})'
+                          : 'PARTIAL COMPLETION REASON',
+                      style: pw.TextStyle(
+                        fontSize: 8.5,
+                        fontWeight: pw.FontWeight.bold,
+                        color: PdfColor.fromHex('#92400E'),
+                      ),
+                    ),
+                    pw.SizedBox(height: 4),
+                    pw.Text(
+                      partialReason,
+                      style: pw.TextStyle(
+                        fontSize: 9,
+                        color: PdfColor.fromHex('#1E293B'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             pw.SizedBox(height: 12),
 
             // Installed Items & Equipment Section (From Delivery Challan)
@@ -574,6 +661,17 @@ class InstallationPdfService {
                           final qtyStr = (rawQty is num && rawQty % 1 == 0)
                               ? rawQty.toInt().toString()
                               : (rawQty?.toString() ?? '1');
+                          final rawInstalled = it['installed_qty'];
+                          final installedNum = rawInstalled is num
+                              ? rawInstalled
+                              : num.tryParse(rawInstalled?.toString() ?? '');
+                          final totalNum = rawQty is num
+                              ? rawQty
+                              : (num.tryParse(rawQty?.toString() ?? '1') ?? 1);
+                          final displayQty = (installedNum != null &&
+                                  (totalNum - installedNum).abs() > 0.0001)
+                              ? '${installedNum % 1 == 0 ? installedNum.toInt() : installedNum} / $qtyStr'
+                              : qtyStr;
                           final uom = (it['uom'] ?? 'NOS').toString();
                           final remark = (it['remark'] ?? '-').toString();
                           final isEven = i % 2 == 0;
@@ -603,7 +701,7 @@ class InstallationPdfService {
                               pw.Padding(
                                 padding: const pw.EdgeInsets.symmetric(
                                     vertical: 3.5, horizontal: 4),
-                                child: pw.Text(qtyStr,
+                                child: pw.Text(displayQty,
                                     textAlign: pw.TextAlign.center,
                                     style: pw.TextStyle(
                                         fontSize: 8.5,
@@ -633,6 +731,41 @@ class InstallationPdfService {
                 ],
               ),
             ),
+            if (partialReason.isNotEmpty) ...[
+              pw.SizedBox(height: 10),
+              pw.Container(
+                width: double.infinity,
+                padding: const pw.EdgeInsets.all(10),
+                decoration: pw.BoxDecoration(
+                  color: PdfColor.fromHex('#FFFBEB'),
+                  border: pw.Border.all(color: PdfColor.fromHex('#FDE68A')),
+                  borderRadius: const pw.BorderRadius.all(pw.Radius.circular(6)),
+                ),
+                child: pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    pw.Text(
+                      unlockStatus == 'approved' && unlockApprovedBy.isNotEmpty
+                          ? 'PARTIAL COMPLETION REASON (APPROVED BY ${unlockApprovedBy.toUpperCase()})'
+                          : 'PARTIAL COMPLETION REASON',
+                      style: pw.TextStyle(
+                        fontSize: 8.5,
+                        fontWeight: pw.FontWeight.bold,
+                        color: PdfColor.fromHex('#92400E'),
+                      ),
+                    ),
+                    pw.SizedBox(height: 4),
+                    pw.Text(
+                      partialReason,
+                      style: pw.TextStyle(
+                        fontSize: 9,
+                        color: PdfColor.fromHex('#1E293B'),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             pw.SizedBox(height: 12),
 
             // Signatures Section

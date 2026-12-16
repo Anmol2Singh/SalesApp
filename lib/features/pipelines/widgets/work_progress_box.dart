@@ -308,12 +308,14 @@ class WorkProgressService {
         return m;
       }
 
-      // Check explicit "Deal ID: <tag>" pattern in notes
-      final dealMatch = RegExp(r'Deal ID:\s*([^\s\(\)\n]+)').firstMatch(notes);
+      // Check explicit "Deal ID: <tag> (<uuid>)" pattern in notes
+      final dealMatch = RegExp(r'Deal ID:\s*([^\s\(\)\n]+)(?:\s*\(([0-9a-fA-F-]{36})\))?').firstMatch(notes);
       if (dealMatch != null) {
-        final matchedTag = dealMatch.group(1)?.trim().toLowerCase();
-        if (matchedTag == cleanPipeId ||
-            (cleanDealNum != null && cleanDealNum.isNotEmpty && matchedTag == cleanDealNum)) {
+        final matchedG1 = dealMatch.group(1)?.trim().toLowerCase();
+        final matchedG2 = dealMatch.group(2)?.trim().toLowerCase();
+        if (matchedG1 == cleanPipeId ||
+            matchedG2 == cleanPipeId ||
+            (cleanDealNum != null && cleanDealNum.isNotEmpty && matchedG1 == cleanDealNum)) {
           return m;
         }
       }
@@ -330,11 +332,14 @@ class WorkProgressService {
     // Helper: Determine if an installation belongs to a DIFFERENT deal
     bool belongsToDifferentDeal(Map<String, dynamic> m) {
       final notes = (m['notes'] ?? '').toString();
-      final dealMatch = RegExp(r'Deal ID:\s*([^\s\(\)\n]+)').firstMatch(notes);
+      final dealMatch = RegExp(r'Deal ID:\s*([^\s\(\)\n]+)(?:\s*\(([0-9a-fA-F-]{36})\))?').firstMatch(notes);
       if (dealMatch != null) {
-        final otherTag = dealMatch.group(1)?.trim().toLowerCase();
-        if (otherTag != null && otherTag.isNotEmpty) {
-          if (otherTag == cleanPipeId || (cleanDealNum != null && otherTag == cleanDealNum)) {
+        final g1 = dealMatch.group(1)?.trim().toLowerCase() ?? '';
+        final g2 = dealMatch.group(2)?.trim().toLowerCase() ?? '';
+        if (g1.isNotEmpty || g2.isNotEmpty) {
+          if (g1 == cleanPipeId ||
+              g2 == cleanPipeId ||
+              (cleanDealNum != null && cleanDealNum.isNotEmpty && g1 == cleanDealNum)) {
             return false;
           }
           return true;
@@ -418,11 +423,13 @@ class WorkProgressService {
         continue;
       }
 
-      final dealMatch = RegExp(r'Deal ID:\s*([^\s\(\)\n]+)').firstMatch(notes);
+      final dealMatch = RegExp(r'Deal ID:\s*([^\s\(\)\n]+)(?:\s*\(([0-9a-fA-F-]{36})\))?').firstMatch(notes);
       if (dealMatch != null) {
-        final matchedTag = dealMatch.group(1)?.trim().toLowerCase();
-        if (matchedTag == cleanPipeId ||
-            (cleanDealNum != null && cleanDealNum.isNotEmpty && matchedTag == cleanDealNum)) {
+        final matchedG1 = dealMatch.group(1)?.trim().toLowerCase();
+        final matchedG2 = dealMatch.group(2)?.trim().toLowerCase();
+        if (matchedG1 == cleanPipeId ||
+            matchedG2 == cleanPipeId ||
+            (cleanDealNum != null && cleanDealNum.isNotEmpty && matchedG1 == cleanDealNum)) {
           matched.add(m);
           continue;
         }
@@ -717,6 +724,9 @@ class _WorkProgressBoxState extends ConsumerState<WorkProgressBox> {
 
   QgNocDocument? _nocDoc;
   bool _isNocCompleted = false;
+  bool _isFetchingAux = false;
+  bool _pendingAuxRefetch = false;
+  bool? _lastReportedProgressDone;
 
   @override
   void initState() {
@@ -734,14 +744,22 @@ class _WorkProgressBoxState extends ConsumerState<WorkProgressBox> {
   @override
   void didUpdateWidget(covariant WorkProgressBox oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.pipeline.id != widget.pipeline.id ||
-        oldWidget.pipeline.notes != widget.pipeline.notes ||
-        oldWidget.pipeline.currentStep != widget.pipeline.currentStep) {
+    if (oldWidget.pipeline.id != widget.pipeline.id) {
+      _lastReportedProgressDone = null;
+      _fetchAuxData();
+    } else if (oldWidget.pipeline.notes != widget.pipeline.notes ||
+        oldWidget.pipeline.currentStep != widget.pipeline.currentStep ||
+        oldWidget.pipeline.status != widget.pipeline.status) {
       _fetchAuxData();
     }
   }
 
   Future<void> _fetchAuxData() async {
+    if (_isFetchingAux) {
+      _pendingAuxRefetch = true;
+      return;
+    }
+    _isFetchingAux = true;
     final supabase = ref.read(supabaseClientProvider);
     final custId = widget.pipeline.customerId;
     final pId = widget.pipeline.id;
@@ -830,7 +848,10 @@ class _WorkProgressBoxState extends ConsumerState<WorkProgressBox> {
           _loadingAux = false;
         });
 
-        widget.onProgressEvaluated?.call(isAllDone);
+        if (_lastReportedProgressDone != isAllDone) {
+          _lastReportedProgressDone = isAllDone;
+          widget.onProgressEvaluated?.call(isAllDone);
+        }
       }
     } catch (_) {
       if (mounted) {
@@ -843,7 +864,16 @@ class _WorkProgressBoxState extends ConsumerState<WorkProgressBox> {
           }
           _loadingAux = false;
         });
-        widget.onProgressEvaluated?.call(isDealCompleted);
+        if (_lastReportedProgressDone != isDealCompleted) {
+          _lastReportedProgressDone = isDealCompleted;
+          widget.onProgressEvaluated?.call(isDealCompleted);
+        }
+      }
+    } finally {
+      _isFetchingAux = false;
+      if (_pendingAuxRefetch && mounted) {
+        _pendingAuxRefetch = false;
+        Future.microtask(_fetchAuxData);
       }
     }
   }
@@ -1090,154 +1120,545 @@ class _WorkProgressBoxState extends ConsumerState<WorkProgressBox> {
   }
 
   void _showInstallationDialog() {
+    final profile = ref.read(currentProfileProvider);
+    final bool isAdminUser = profile != null &&
+        (profile.roles.any((r) => r.isAdminEquivalent) ||
+            profile.primaryRole.isAdminEquivalent);
+    final bool hasOngoing = _dealInstallations.any((t) {
+      final st = (t['status']?.toString() ?? '').toLowerCase().trim();
+      return st != 'resolved' && st != 'closed' && st != 'completed';
+    });
+    final bool canBookAnother = !hasOngoing || isAdminUser;
+    final Color accentColor =
+        _isInstallationCompleted ? AppColors.success : const Color(0xFFD97706);
+
     showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: (_isInstallationCompleted ? AppColors.success : const Color(0xFFD97706)).withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              child: Icon(
-                _isInstallationCompleted ? Icons.task_alt : Icons.build_outlined,
-                color: _isInstallationCompleted ? AppColors.success : const Color(0xFFD97706),
-                size: 22,
-              ),
-            ),
-            const SizedBox(width: 10),
-            const Expanded(
-              child: Text(
-                'Installation Progress',
-                style: TextStyle(fontFamily: 'Inter', fontSize: 16, fontWeight: FontWeight.bold),
-              ),
-            ),
-          ],
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (_dealInstallations.isNotEmpty) ...[
-              Text(
-                'Installation Tickets (${_dealInstallations.length}):',
-                style: const TextStyle(fontFamily: 'Inter', fontSize: 13, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 6),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 180),
-                child: ListView.separated(
-                  shrinkWrap: true,
-                  itemCount: _dealInstallations.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 6),
-                  itemBuilder: (c, idx) {
-                    final t = _dealInstallations[idx];
-                    final tNum = t['ticket_number']?.toString() ?? 'Ticket #${idx + 1}';
-                    final st = (t['status']?.toString() ?? 'assigned').toLowerCase();
-                    final isRes = st == 'resolved' || st == 'closed' || st == 'completed';
-                    final tId = t['id']?.toString() ?? '';
-                    return Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF8FAFC),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: AppColors.border),
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.white,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Polished Header
+                Container(
+                  padding: const EdgeInsets.fromLTRB(20, 18, 14, 16),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [
+                        accentColor.withValues(alpha: 0.10),
+                        const Color(0xFFF8FAFC),
+                      ],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    ),
+                    border: const Border(
+                      bottom: BorderSide(color: Color(0xFFE2E8F0)),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 42,
+                        height: 42,
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: accentColor.withValues(alpha: 0.25),
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: accentColor.withValues(alpha: 0.10),
+                              blurRadius: 8,
+                              offset: const Offset(0, 2),
+                            ),
+                          ],
+                        ),
+                        child: Icon(
+                          _isInstallationCompleted
+                              ? Icons.verified_rounded
+                              : Icons.handyman_rounded,
+                          color: accentColor,
+                          size: 21,
+                        ),
                       ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Column(
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Installation Progress',
+                              style: TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 16.5,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF0F172A),
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              widget.pipeline.displayDealId.isNotEmpty
+                                  ? '${widget.pipeline.displayDealId} • ${widget.pipeline.product?.name ?? 'System'}'
+                                  : (widget.pipeline.product?.name ??
+                                      'Ticket & NOC Readiness'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                                color: Color(0xFF64748B),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        icon: const Icon(Icons.close_rounded,
+                            size: 20, color: Color(0xFF64748B)),
+                        tooltip: 'Close',
+                      ),
+                    ],
+                  ),
+                ),
+
+                // Scrollable Body
+                Flexible(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        // Status Banner
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: _isInstallationCompleted
+                                ? const Color(0xFFECFDF5)
+                                : (_dealInstallations.isNotEmpty
+                                    ? const Color(0xFFFFFBEB)
+                                    : const Color(0xFFF8FAFC)),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: _isInstallationCompleted
+                                  ? const Color(0xFFA7F3D0)
+                                  : (_dealInstallations.isNotEmpty
+                                      ? const Color(0xFFFDE68A)
+                                      : const Color(0xFFE2E8F0)),
+                            ),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(
+                                _isInstallationCompleted
+                                    ? Icons.check_circle_rounded
+                                    : (_dealInstallations.isNotEmpty
+                                        ? Icons.info_outline_rounded
+                                        : Icons.event_note_outlined),
+                                size: 17,
+                                color: _isInstallationCompleted
+                                    ? AppColors.success
+                                    : (_dealInstallations.isNotEmpty
+                                        ? const Color(0xFFB45309)
+                                        : const Color(0xFF64748B)),
+                              ),
+                              const SizedBox(width: 9),
+                              Expanded(
+                                child: Text(
+                                  _isInstallationCompleted
+                                      ? 'Installation verified and resolved. The NOC certificate is unlocked.'
+                                      : (_dealInstallations.isNotEmpty
+                                          ? 'Complete installation items & resolve the active ticket to unlock the NOC certificate.'
+                                          : 'No installation ticket has been created for this deal yet. Schedule one below.'),
+                                  style: TextStyle(
+                                    fontFamily: 'Inter',
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w500,
+                                    height: 1.4,
+                                    color: _isInstallationCompleted
+                                        ? const Color(0xFF047857)
+                                        : (_dealInstallations.isNotEmpty
+                                            ? const Color(0xFF92400E)
+                                            : const Color(0xFF475569)),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+
+                        if (_dealInstallations.isNotEmpty) ...[
+                          const SizedBox(height: 16),
+                          Row(
+                            children: [
+                              const Text(
+                                'INSTALLATION TICKETS',
+                                style: TextStyle(
+                                  fontFamily: 'Inter',
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.7,
+                                  color: Color(0xFF64748B),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 7, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFEEF2FF),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Text(
+                                  '${_dealInstallations.length}',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF4338CA),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          for (int idx = 0; idx < _dealInstallations.length; idx++)
+                            Builder(
+                              builder: (_) {
+                                final t = _dealInstallations[idx];
+                                final tNum = t['ticket_number']?.toString() ??
+                                    'Ticket #${idx + 1}';
+                                final st = (t['status']?.toString() ?? 'assigned')
+                                    .toLowerCase();
+                                final isRes = st == 'resolved' ||
+                                    st == 'closed' ||
+                                    st == 'completed';
+                                final tId = t['id']?.toString() ?? '';
+                                final createdDt = DateTime.tryParse(
+                                    t['created_at']?.toString() ?? '');
+                                final dateLabel = createdDt != null
+                                    ? DateFormat('dd MMM yyyy')
+                                        .format(createdDt.toLocal())
+                                    : null;
+                                final Color pillBg = isRes
+                                    ? const Color(0xFFECFDF5)
+                                    : const Color(0xFFFFF7ED);
+                                final Color pillFg = isRes
+                                    ? const Color(0xFF047857)
+                                    : const Color(0xFFC2410C);
+
+                                return Padding(
+                                  padding: EdgeInsets.only(
+                                      bottom: idx == _dealInstallations.length - 1
+                                          ? 0
+                                          : 8),
+                                  child: Material(
+                                    color: const Color(0xFFF8FAFC),
+                                    borderRadius: BorderRadius.circular(12),
+                                    child: InkWell(
+                                      borderRadius: BorderRadius.circular(12),
+                                      onTap: tId.isNotEmpty
+                                          ? () {
+                                              Navigator.pop(ctx);
+                                              context.push(
+                                                  '/installations/details/$tId');
+                                            }
+                                          : null,
+                                      child: Container(
+                                        padding: const EdgeInsets.all(12),
+                                        decoration: BoxDecoration(
+                                          borderRadius:
+                                              BorderRadius.circular(12),
+                                          border: Border.all(
+                                            color: isRes
+                                                ? const Color(0xFFA7F3D0)
+                                                : const Color(0xFFE2E8F0),
+                                          ),
+                                        ),
+                                        child: Row(
+                                          children: [
+                                            Container(
+                                              width: 36,
+                                              height: 36,
+                                              decoration: BoxDecoration(
+                                                color: pillBg,
+                                                borderRadius:
+                                                    BorderRadius.circular(10),
+                                              ),
+                                              child: Icon(
+                                                isRes
+                                                    ? Icons.task_alt_rounded
+                                                    : Icons.engineering_outlined,
+                                                size: 18,
+                                                color: pillFg,
+                                              ),
+                                            ),
+                                            const SizedBox(width: 11),
+                                            Expanded(
+                                              child: Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  Text(
+                                                    tNum,
+                                                    style: const TextStyle(
+                                                      fontFamily: 'Inter',
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                      fontSize: 13.5,
+                                                      color: Color(0xFF0F172A),
+                                                    ),
+                                                  ),
+                                                  const SizedBox(height: 4),
+                                                  Wrap(
+                                                    spacing: 6,
+                                                    runSpacing: 4,
+                                                    crossAxisAlignment:
+                                                        WrapCrossAlignment
+                                                            .center,
+                                                    children: [
+                                                      Container(
+                                                        padding:
+                                                            const EdgeInsets
+                                                                .symmetric(
+                                                          horizontal: 7,
+                                                          vertical: 2,
+                                                        ),
+                                                        decoration:
+                                                            BoxDecoration(
+                                                          color: pillBg,
+                                                          borderRadius:
+                                                              BorderRadius
+                                                                  .circular(6),
+                                                        ),
+                                                        child: Text(
+                                                          st.toUpperCase(),
+                                                          style: TextStyle(
+                                                            fontSize: 10,
+                                                            fontWeight:
+                                                                FontWeight.w800,
+                                                            color: pillFg,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                      if (dateLabel != null)
+                                                        Text(
+                                                          '• $dateLabel',
+                                                          style:
+                                                              const TextStyle(
+                                                            fontSize: 11,
+                                                            color: Color(
+                                                                0xFF64748B),
+                                                          ),
+                                                        ),
+                                                    ],
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 10,
+                                                vertical: 6,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: Colors.white,
+                                                borderRadius:
+                                                    BorderRadius.circular(8),
+                                                border: Border.all(
+                                                  color:
+                                                      const Color(0xFFE2E8F0),
+                                                ),
+                                              ),
+                                              child: const Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Text(
+                                                    'Open',
+                                                    style: TextStyle(
+                                                      fontSize: 11.5,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                      color: AppColors.primary,
+                                                    ),
+                                                  ),
+                                                  SizedBox(width: 4),
+                                                  Icon(
+                                                    Icons.arrow_forward_rounded,
+                                                    size: 14,
+                                                    color: AppColors.primary,
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                        ],
+
+                        if (_dealInstallations.isNotEmpty && !canBookAnother) ...[
+                          const SizedBox(height: 12),
+                          Container(
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF8FAFC),
+                              borderRadius: BorderRadius.circular(10),
+                              border:
+                                  Border.all(color: const Color(0xFFE2E8F0)),
+                            ),
+                            child: const Row(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(tNum, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                                Text(
-                                  st.toUpperCase(),
-                                  style: TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: isRes ? AppColors.success : const Color(0xFFD97706),
+                                Icon(Icons.lock_outline,
+                                    size: 15, color: Color(0xFF64748B)),
+                                SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Booking another ticket is locked while an ongoing installation is active (Admin override required).',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: Color(0xFF475569),
+                                      height: 1.35,
+                                    ),
                                   ),
                                 ),
                               ],
                             ),
                           ),
-                          TextButton(
-                            style: TextButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                              minimumSize: Size.zero,
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            ),
-                            onPressed: () {
-                              Navigator.pop(ctx);
-                              if (tId.isNotEmpty) {
-                                context.push('/installations/details/$tId');
-                              }
-                            },
-                            child: const Text('Open ➔', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                          ),
                         ],
-                      ),
-                    );
-                  },
+                      ],
+                    ),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 8),
-            ],
-            if (_isInstallationCompleted) ...[
-              const Text(
-                'Installation verified and marked resolved! The NOC certificate can now be issued.',
-                style: TextStyle(fontFamily: 'Inter', fontSize: 12, color: AppColors.success),
-              ),
-            ] else if (_dealInstallations.isNotEmpty) ...[
-              const Text(
-                'Complete all installations and resolve ticket to unlock the NOC certificate.',
-                style: TextStyle(fontFamily: 'Inter', fontSize: 12, color: AppColors.textSecondary),
-              ),
-            ] else ...[
-              const Text(
-                'No installation ticket created yet for this deal. You can book one or more installation tickets below.',
-                style: TextStyle(fontFamily: 'Inter', fontSize: 13, color: AppColors.textPrimary, height: 1.4),
-              ),
-            ],
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
-          if (_dealInstallations.isNotEmpty)
-            OutlinedButton.icon(
-              icon: const Icon(Icons.add, size: 14),
-              label: const Text('Book Another Ticket'),
-              onPressed: () async {
-                Navigator.pop(ctx);
-                await context.push('${AppRoutes.bookInstallation}?customerId=${widget.pipeline.customerId}&dealId=${widget.pipeline.id}');
-                _fetchAuxData();
-              },
+
+                // Footer Actions
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFF8FAFC),
+                    border: Border(
+                      top: BorderSide(color: Color(0xFFE2E8F0)),
+                    ),
+                  ),
+                  child: Wrap(
+                    alignment: WrapAlignment.end,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        style: TextButton.styleFrom(
+                          foregroundColor: const Color(0xFF475569),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 10),
+                        ),
+                        child: const Text(
+                          'Close',
+                          style: TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      if (_dealInstallations.isNotEmpty)
+                        OutlinedButton.icon(
+                          icon: Icon(
+                            canBookAnother ? Icons.add : Icons.lock_outline,
+                            size: 15,
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 10),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                          label: Text(
+                            canBookAnother
+                                ? 'Book Another Ticket'
+                                : 'Ticket Locked',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          onPressed: canBookAnother
+                              ? () async {
+                                  Navigator.pop(ctx);
+                                  await context.push(
+                                      '${AppRoutes.bookInstallation}?customerId=${widget.pipeline.customerId}&dealId=${widget.pipeline.id}');
+                                  _fetchAuxData();
+                                }
+                              : null,
+                        ),
+                      ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.primary,
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 11),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        onPressed: () async {
+                          Navigator.pop(ctx);
+                          if (_dealInstallations.isNotEmpty) {
+                            if (_installationId != null &&
+                                _installationId!.isNotEmpty) {
+                              await context.push(
+                                  '/installations/details/$_installationId');
+                            } else {
+                              await context.push(AppRoutes.installationsList);
+                            }
+                          } else {
+                            await context.push(
+                                '${AppRoutes.bookInstallation}?customerId=${widget.pipeline.customerId}&dealId=${widget.pipeline.id}');
+                          }
+                          _fetchAuxData();
+                        },
+                        icon: Icon(
+                          _dealInstallations.isNotEmpty
+                              ? Icons.open_in_new_rounded
+                              : Icons.add_task_rounded,
+                          size: 16,
+                        ),
+                        label: Text(
+                          _dealInstallations.isNotEmpty
+                              ? 'View Latest Ticket'
+                              : 'Book Installation Ticket',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.primary,
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-            ),
-            onPressed: () async {
-              Navigator.pop(ctx);
-              if (_dealInstallations.isNotEmpty) {
-                if (_installationId != null && _installationId!.isNotEmpty) {
-                  await context.push('/installations/details/$_installationId');
-                } else {
-                  await context.push(AppRoutes.installationsList);
-                }
-              } else {
-                await context.push('${AppRoutes.bookInstallation}?customerId=${widget.pipeline.customerId}&dealId=${widget.pipeline.id}');
-              }
-              _fetchAuxData();
-            },
-            child: Text(_dealInstallations.isNotEmpty ? 'View Latest Ticket' : 'Book Installation Ticket'),
           ),
-        ],
+        ),
       ),
     );
   }
@@ -1300,22 +1721,77 @@ class _WorkProgressBoxState extends ConsumerState<WorkProgressBox> {
           'Valued Customer';
       final siteAddress = cRes?['address']?.toString() ?? pipeline.customer?.address ?? '';
 
-      // Check for existing installation to pre-populate signatures & technician name
+      // Check for existing installation to pre-populate signatures & verify item balances
       Map<String, dynamic>? ticket;
       try {
         final instList = await supabase
             .from('installations')
-            .select('id, customer_signature_url, technician_signature_url, technician_name, notes, product_name, title, created_at')
+            .select('id, ticket_number, status, customer_signature_url, technician_signature_url, technician_name, notes, product_name, title, created_at')
             .eq('customer_id', pipeline.customerId)
             .order('created_at', ascending: false);
+
+        bool hasMultipleDeals = false;
+        try {
+          final dealsRes = await supabase
+              .from('sales_pipelines')
+              .select('id')
+              .eq('customer_id', pipeline.customerId)
+              .isFilter('deleted_at', null);
+          hasMultipleDeals = (dealsRes as List).length > 1;
+        } catch (_) {}
+
         ticket = WorkProgressService.resolveInstallationForPipeline(
           installations: (instList as List? ?? []),
           pipelineId: pipeline.id,
           dealNumber: pipeline.dealId,
           productName: pipeline.product?.name,
           dealCreatedAt: pipeline.createdAt,
+          customerHasMultipleDeals: hasMultipleDeals,
         );
       } catch (_) {}
+
+      if (ticket != null) {
+        final tStatus = (ticket['status']?.toString() ?? '').toLowerCase().trim();
+        final isTicketClosed =
+            tStatus == 'resolved' || tStatus == 'closed' || tStatus == 'completed';
+        if (!isTicketClosed) {
+          final notes = ticket['notes']?.toString() ?? '';
+          bool unlockApproved = false;
+          final unlockMatch = RegExp(r'\[UNLOCK_REQUEST:(\{.*?\})\]').firstMatch(notes);
+          if (unlockMatch != null) {
+            try {
+              final unlockData = jsonDecode(unlockMatch.group(1)!) as Map<String, dynamic>;
+              unlockApproved = unlockData['status']?.toString() == 'approved';
+            } catch (_) {}
+          }
+          final match = RegExp(r'\[INSTALLED_ITEMS:\s*(\[.*?\])\s*\]').firstMatch(notes);
+          if (match != null && !unlockApproved) {
+            try {
+              final list = jsonDecode(match.group(1)!) as List<dynamic>;
+              final hasUnbalanced = list.any((raw) {
+                if (raw is! Map) return false;
+                final qty = num.tryParse(raw['qty']?.toString() ?? '0') ?? 0;
+                final instQty = num.tryParse(raw['installed_qty']?.toString() ?? '0') ?? 0;
+                return (qty - instQty) > 0.0001;
+              });
+              if (hasUnbalanced) {
+                if (mounted) {
+                  final tNum = ticket['ticket_number']?.toString() ?? 'Installation';
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        'NOC locked: Update & save Installed Qty (all Balance Qty = 0) on $tNum first.',
+                      ),
+                      backgroundColor: Colors.orange.shade800,
+                    ),
+                  );
+                }
+                return;
+              }
+            } catch (_) {}
+          }
+        }
+      }
 
       final prefillTechName = ticket?['technician_name']?.toString() ?? ref.read(currentProfileProvider)?.fullName;
 
@@ -2260,75 +2736,77 @@ class _WorkProgressBoxState extends ConsumerState<WorkProgressBox> {
       );
     }
 
-    return IntrinsicHeight(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Timeline indicator & vertical line
-          Column(
-            children: [
-              indicator,
-              if (!isLast)
-                Expanded(
-                  child: Container(
-                    width: 2,
-                    color: isCompleted ? const Color(0xFF10B981) : const Color(0xFFE2E8F0),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(width: 14),
-
-          // Content
-          Expanded(
-            child: Padding(
-              padding: EdgeInsets.only(bottom: isLast ? 0 : 16),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  InkWell(
-                    onTap: onTap,
-                    borderRadius: BorderRadius.circular(6),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          title,
-                          style: TextStyle(
-                            fontFamily: 'Inter',
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.bold,
-                            color: isLocked ? const Color(0xFF94A3B8) : AppColors.textPrimary,
-                          ),
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: statusColor.withValues(alpha: 0.1),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: statusColor.withValues(alpha: 0.3)),
-                          ),
-                          child: Text(
-                            statusText,
-                            style: TextStyle(
-                              fontFamily: 'Inter',
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                              color: statusColor,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (child != null) child,
-                ],
-              ),
+    return Stack(
+      children: [
+        if (!isLast)
+          Positioned(
+            left: 10,
+            top: 22,
+            bottom: 0,
+            child: Container(
+              width: 2,
+              color: isCompleted ? const Color(0xFF10B981) : const Color(0xFFE2E8F0),
             ),
           ),
-        ],
-      ),
+        Padding(
+          padding: EdgeInsets.only(bottom: isLast ? 0 : 16),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              indicator,
+              const SizedBox(width: 14),
+
+              // Content
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    InkWell(
+                      onTap: onTap,
+                      borderRadius: BorderRadius.circular(6),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              title,
+                              style: TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.bold,
+                                color: isLocked ? const Color(0xFF94A3B8) : AppColors.textPrimary,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: statusColor.withValues(alpha: 0.1),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: statusColor.withValues(alpha: 0.3)),
+                            ),
+                            child: Text(
+                              statusText,
+                              style: TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                                color: statusColor,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (child != null) child,
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 

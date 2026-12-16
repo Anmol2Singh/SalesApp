@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:printing/printing.dart';
+import '../../data/models/pm_company.dart';
 import '../../providers/pm_company_provider.dart';
 import '../../providers/pm_providers.dart';
 import 'pm_pdf_columns_config_dialog.dart';
@@ -20,6 +21,166 @@ class _PmAppSettingsDialogState extends ConsumerState<PmAppSettingsDialog> {
   String _saveLocation = r'D:\Solar Reports';
   bool _isBackingUp = false;
   bool _isRestoring = false;
+
+  String _slugifyCompanyId(String name, List<PmCompany> existing) {
+    final base = name
+        .toLowerCase()
+        .trim()
+        .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
+        .replaceAll(RegExp(r'^-+|-+$'), '');
+    final prefix = base.isEmpty ? 'company' : base;
+    String candidate = prefix;
+    int counter = 2;
+    while (existing.any((c) => c.id == candidate)) {
+      candidate = '$prefix-$counter';
+      counter++;
+    }
+    return candidate;
+  }
+
+  Future<void> _showAddCompanyDialog() async {
+    final nameCtrl = TextEditingController();
+    final taglineCtrl = TextEditingController(text: 'Project Manager');
+    final openingCtrl = TextEditingController(text: '0');
+    bool setAsActive = true;
+    String? errorText;
+
+    final created = await showDialog<PmCompany>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Row(
+            children: [
+              Icon(LucideIcons.building2, size: 18, color: Color(0xFF005CE6)),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Add New Company',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                ),
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: 400,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  TextField(
+                    controller: nameCtrl,
+                    autofocus: true,
+                    textCapitalization: TextCapitalization.words,
+                    decoration: InputDecoration(
+                      labelText: 'Company Name *',
+                      hintText: 'e.g. Insiya Renewables Pvt Ltd',
+                      border: const OutlineInputBorder(),
+                      isDense: true,
+                      errorText: errorText,
+                    ),
+                    onChanged: (_) {
+                      if (errorText != null) {
+                        setDialogState(() => errorText = null);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: taglineCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Tagline / Division',
+                      hintText: 'e.g. Trading & Supply Project Manager',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: openingCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(
+                      labelText: 'Opening Balance (₹)',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    value: setAsActive,
+                    onChanged: (v) => setDialogState(() => setAsActive = v ?? true),
+                    title: const Text(
+                      'Switch to this company immediately',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF005CE6),
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              icon: const Icon(LucideIcons.plus, size: 15),
+              label: const Text('Create Company'),
+              onPressed: () {
+                final name = nameCtrl.text.trim();
+                if (name.isEmpty) {
+                  setDialogState(() => errorText = 'Please enter a company name');
+                  return;
+                }
+                final existing = ref.read(pmCompaniesListProvider);
+                if (existing.any((c) => c.name.toLowerCase().trim() == name.toLowerCase())) {
+                  setDialogState(() => errorText = 'A company with this name already exists');
+                  return;
+                }
+                final tagline = taglineCtrl.text.trim();
+                final opening = double.tryParse(openingCtrl.text.trim()) ?? 0.0;
+                final id = _slugifyCompanyId(name, existing);
+                Navigator.pop(
+                  ctx,
+                  PmCompany(
+                    id: id,
+                    name: name,
+                    tagline: tagline.isEmpty ? 'Project Manager' : tagline,
+                    openingBalance: opening,
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+
+    nameCtrl.dispose();
+    taglineCtrl.dispose();
+    openingCtrl.dispose();
+
+    if (created != null && mounted) {
+      ref.read(pmCompaniesListProvider.notifier).addCompany(created);
+      if (setAsActive) {
+        ref.read(pmActiveCompanyProvider.notifier).setCompany(created);
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Company "${created.name}" added!'),
+          backgroundColor: const Color(0xFF10B981),
+        ),
+      );
+    }
+  }
 
   Future<void> _handleSetLocation() async {
     final selectedDirectory = await FilePicker.getDirectoryPath();
@@ -443,18 +604,43 @@ class _PmAppSettingsDialogState extends ConsumerState<PmAppSettingsDialog> {
                       const SizedBox(height: 16),
 
                       // Section 4: MANAGE CREATED COMPANIES (Screenshot 1)
-                      const Row(
+                      Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 8,
+                        runSpacing: 8,
                         children: [
-                          Icon(LucideIcons.building2,
-                              size: 16, color: Color(0xFF005CE6)),
-                          SizedBox(width: 8),
-                          Text(
-                            'MANAGE CREATED COMPANIES',
-                            style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w900,
-                                color: Color(0xFF0F172A),
-                                letterSpacing: 0.6),
+                          const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(LucideIcons.building2,
+                                  size: 16, color: Color(0xFF005CE6)),
+                              SizedBox(width: 8),
+                              Text(
+                                'MANAGE CREATED COMPANIES',
+                                style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w900,
+                                    color: Color(0xFF0F172A),
+                                    letterSpacing: 0.6),
+                              ),
+                            ],
+                          ),
+                          FilledButton.tonalIcon(
+                            onPressed: _showAddCompanyDialog,
+                            style: FilledButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 6),
+                              minimumSize: const Size(0, 32),
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(8)),
+                            ),
+                            icon: const Icon(LucideIcons.plus, size: 14),
+                            label: const Text(
+                              'Add Company',
+                              style: TextStyle(
+                                  fontSize: 12, fontWeight: FontWeight.w700),
+                            ),
                           ),
                         ],
                       ),
@@ -463,6 +649,7 @@ class _PmAppSettingsDialogState extends ConsumerState<PmAppSettingsDialog> {
                       // Company Cards
                       ...companies.map((c) {
                         final isActive = c.id == activeCompany.id;
+                        final isDefault = PmCompaniesNotifier.isDefaultCompany(c.id);
                         return Container(
                           margin: const EdgeInsets.only(bottom: 8),
                           padding: const EdgeInsets.symmetric(
@@ -490,7 +677,11 @@ class _PmAppSettingsDialogState extends ConsumerState<PmAppSettingsDialog> {
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
                                     children: [
-                                      Row(
+                                      Wrap(
+                                        crossAxisAlignment:
+                                            WrapCrossAlignment.center,
+                                        spacing: 8,
+                                        runSpacing: 4,
                                         children: [
                                           Text(
                                             c.name,
@@ -499,8 +690,7 @@ class _PmAppSettingsDialogState extends ConsumerState<PmAppSettingsDialog> {
                                                 fontWeight: FontWeight.w800,
                                                 color: Color(0xFF0F172A)),
                                           ),
-                                          if (isActive) ...[
-                                            const SizedBox(width: 8),
+                                          if (isActive)
                                             Container(
                                               padding:
                                                   const EdgeInsets.symmetric(
@@ -519,7 +709,6 @@ class _PmAppSettingsDialogState extends ConsumerState<PmAppSettingsDialog> {
                                                       color:
                                                           Color(0xFF1E40AF))),
                                             ),
-                                          ],
                                         ],
                                       ),
                                       const SizedBox(height: 2),
@@ -548,10 +737,25 @@ class _PmAppSettingsDialogState extends ConsumerState<PmAppSettingsDialog> {
                                   ],
                                 ),
                                 onPressed: () {
+                                  if (isDefault) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                          content: Text(
+                                              'Cannot delete default system company: ${c.name}')),
+                                    );
+                                    return;
+                                  }
+                                  if (isActive) {
+                                    ref
+                                        .read(pmActiveCompanyProvider.notifier)
+                                        .setCompany(PmCompany.defaultCompanies.first);
+                                  }
+                                  ref
+                                      .read(pmCompaniesListProvider.notifier)
+                                      .removeCompany(c.id);
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     SnackBar(
-                                        content: Text(
-                                            'Cannot delete default system company: ${c.name}')),
+                                        content: Text('Removed company "${c.name}"')),
                                   );
                                 },
                               ),

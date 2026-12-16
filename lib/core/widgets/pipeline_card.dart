@@ -336,15 +336,18 @@ class PipelineCard extends ConsumerWidget {
                                               color: Colors.grey.shade500,
                                             ),
                                             const SizedBox(width: 2),
-                                            Text(
-                                              salespersonName,
-                                              style: TextStyle(
-                                                fontFamily: 'Inter',
-                                                fontSize: 11.5,
-                                                color: Colors.grey.shade600,
+                                            ConstrainedBox(
+                                              constraints: const BoxConstraints(maxWidth: 160),
+                                              child: Text(
+                                                salespersonName,
+                                                style: TextStyle(
+                                                  fontFamily: 'Inter',
+                                                  fontSize: 11.5,
+                                                  color: Colors.grey.shade600,
+                                                ),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
                                               ),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
                                             ),
                                           ],
                                         ),
@@ -423,24 +426,59 @@ class PipelineCard extends ConsumerWidget {
 
                         const SizedBox(height: 8),
 
-                        // --- ROW 3: Footer (Date & Direct Quick Action) ---
+                        // --- ROW 3: Footer (Created & Modified Dates + Direct Quick Action) ---
                         Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
-                            Icon(
-                              Icons.calendar_today_outlined,
-                              size: 12,
-                              color: Colors.grey.shade500,
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              DateFormat('dd MMM yyyy').format(pipeline.createdAt),
-                              style: TextStyle(
-                                fontFamily: 'Inter',
-                                fontSize: 11,
-                                color: Colors.grey.shade600,
+                            Expanded(
+                              child: Wrap(
+                                spacing: 10,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.calendar_today_outlined,
+                                        size: 12,
+                                        color: Colors.grey.shade500,
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        'Created: ${DateFormat('dd MMM yyyy').format(pipeline.createdAt.toLocal())}',
+                                        style: TextStyle(
+                                          fontFamily: 'Inter',
+                                          fontSize: 11,
+                                          color: Colors.grey.shade600,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(
+                                        Icons.update_outlined,
+                                        size: 12.5,
+                                        color: Color(0xFF4F46E5),
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        'Modified: ${DateFormat('dd MMM yyyy').format(pipeline.updatedAt.toLocal())}',
+                                        style: const TextStyle(
+                                          fontFamily: 'Inter',
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w500,
+                                          color: Color(0xFF334155),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
                               ),
                             ),
-                            const Spacer(),
+                            const SizedBox(width: 8),
 
                             // Quick Action Button in Card Footer
                             if (requiresApproval) ...[
@@ -663,7 +701,10 @@ class PipelineCard extends ConsumerWidget {
         const SizedBox(height: 6),
 
         // Row 2: Stage name highlighted with its default color
-        Row(
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 4,
+          runSpacing: 4,
           children: [
             Text(
               'Current Stage: ',
@@ -687,13 +728,18 @@ class PipelineCard extends ConsumerWidget {
                   children: [
                     const Icon(Icons.pending_actions_outlined, size: 11, color: Color(0xFFD97706)),
                     const SizedBox(width: 3),
-                    Text(
-                      'Work Pending ($pendingWorkStage)',
-                      style: const TextStyle(
-                        fontFamily: 'Inter',
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: Color(0xFFD97706),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 230),
+                      child: Text(
+                        'Work Pending ($pendingWorkStage)',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontFamily: 'Inter',
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFFD97706),
+                        ),
                       ),
                     ),
                   ],
@@ -733,7 +779,6 @@ class PipelineCard extends ConsumerWidget {
                   ),
                 ),
               ),
-              const SizedBox(width: 4),
               Text(
                 '($currentStepNum of 5)',
                 style: TextStyle(
