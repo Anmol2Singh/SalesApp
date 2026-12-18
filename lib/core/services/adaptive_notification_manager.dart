@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../router/app_router.dart';
+import 'notification_service.dart';
 
 /// Global key to display custom in-app notification banners without requiring context
 final GlobalKey<ScaffoldMessengerState> notificationMessengerKey =
@@ -30,34 +31,28 @@ class AdaptiveNotificationManager {
 
   RealtimeChannel? _realtimeChannel;
   String? _currentUserId;
+  final Set<String> _recentNotifIds = {};
 
-  /// Initializes adaptive notification routing based on current OS
+  /// Initializes adaptive notification routing across Android (phones & tablets),
+  /// Windows Desktop, and Web.
   Future<void> initialize({
     required SupabaseClient supabase,
     String? userId,
   }) async {
-    _currentUserId = userId;
-
-    if (!kIsWeb && Platform.isAndroid) {
-      _initAndroidNotifications();
-    } else {
-      // Windows Desktop & Web in-app polyfill
-      _initDesktopWebNotifications(supabase);
+    if (userId == null || userId.isEmpty) {
+      dispose();
+      return;
     }
+    if (_currentUserId == userId && _realtimeChannel != null) {
+      return;
+    }
+    _currentUserId = userId;
+    _initRealtimeNotifications(supabase);
   }
 
-  /// Android OS Notification Logic
-  void _initAndroidNotifications() {
-    // In Android: Foreground notifications should NOT clutter the system notification tray.
-    // Instead, they are captured in-app and shown using our custom in-app SnackBar overlay.
-    debugPrint('🔔 [AdaptiveNotificationManager] Android notification listeners active.');
-  }
-
-  /// Windows Desktop & Web In-App Notification Polyfill
-  /// Firebase Cloud Messaging does not provide native Windows desktop push notifications.
-  /// This establishes a real-time stream subscription to the notifications table.
-  /// When a new notification arrives, it triggers the identical custom in-app SnackBar banner.
-  void _initDesktopWebNotifications(SupabaseClient supabase) {
+  /// Realtime notifications listener for all platforms (including Android tablets
+  /// that may lack Google Play Services / reliable FCM delivery).
+  void _initRealtimeNotifications(SupabaseClient supabase) {
     if (_currentUserId == null) return;
 
     _realtimeChannel?.unsubscribe();
@@ -74,12 +69,35 @@ class AdaptiveNotificationManager {
           ),
           callback: (payload) {
             final record = payload.newRecord;
-            final notifId = record['id'] as String?;
+            final notifId = record['id']?.toString();
+            if (notifId != null && !_recentNotifIds.add(notifId)) {
+              return;
+            }
+            if (_recentNotifIds.length > 100) {
+              _recentNotifIds.remove(_recentNotifIds.first);
+            }
+
             final title = record['title'] as String? ?? 'New Notification';
             final body = record['body'] as String? ?? '';
             final type = record['type'] as String?;
             final pipelineId = record['related_pipeline_id'] as String?;
             final amcId = record['related_amc_id'] as String?;
+
+            // Show local OS tray notification on Android/iOS as a reliable
+            // fallback for tablets where FCM may be delayed or unavailable.
+            if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
+              NotificationService.showNotification(
+                id: notifId?.hashCode ??
+                    (DateTime.now().millisecondsSinceEpoch ~/ 1000),
+                title: title,
+                body: body,
+                payload: pipelineId != null && pipelineId.isNotEmpty
+                    ? '{"pipeline_id":"$pipelineId"}'
+                    : (amcId != null && amcId.isNotEmpty
+                        ? '{"amc_id":"$amcId"}'
+                        : null),
+              );
+            }
 
             // Mark as read helper
             void onNotificationTapped() {
@@ -223,5 +241,6 @@ class AdaptiveNotificationManager {
   void dispose() {
     _realtimeChannel?.unsubscribe();
     _realtimeChannel = null;
+    _currentUserId = null;
   }
 }

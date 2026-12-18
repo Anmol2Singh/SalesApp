@@ -1,12 +1,14 @@
 import '../../quotation_generator/services/qg_drafts_service.dart';
 import '../../quotation_generator/services/qg_boom_barrier_drafts_service.dart';
 import 'dart:convert';
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/models/quotation.dart';
@@ -2532,6 +2534,51 @@ class _QuotationFormScreenState extends ConsumerState<QuotationFormScreen> {
       product: product,
       templateConfig: templateConfig,
     );
+
+    if (quotation.status == QuotationStatus.pendingApproval) {
+      try {
+        final existingVers = await supabase
+            .from('quotation_pdf_versions')
+            .select('revision')
+            .eq('quotation_id', quotation.id)
+            .order('revision', ascending: false)
+            .limit(1);
+        final nextRev = (existingVers.isNotEmpty)
+            ? ((existingVers.first['revision'] as num?)?.toInt() ?? 0) + 1
+            : 1;
+        final storagePath = '${quotation.id}/revision-$nextRev.pdf';
+
+        await supabase.storage.from('quotation-pdfs').uploadBinary(
+              storagePath,
+              pdfBytes,
+              fileOptions: const FileOptions(
+                contentType: 'application/pdf',
+                upsert: true,
+              ),
+            );
+
+        final hashHex = sha256.convert(pdfBytes).toString();
+        await supabase.from('quotation_pdf_versions').upsert(
+          {
+            'quotation_id': quotation.id,
+            'pipeline_id': quotation.pipelineId.isNotEmpty ? quotation.pipelineId : null,
+            'revision': nextRev,
+            'storage_path': storagePath,
+            'sha256': hashHex,
+            'file_size_bytes': pdfBytes.length,
+            'created_by': supabase.auth.currentUser?.id,
+          },
+          onConflict: 'quotation_id,revision',
+        );
+
+        await supabase.functions.invoke(
+          'process-notification-outbox',
+          body: {'quotation_id': quotation.id},
+        );
+      } catch (e) {
+        debugPrint('WhatsApp PDF upload/outbox dispatch skipped: $e');
+      }
+    }
 
     if (widget.pipelineId != null) {
       // Write audit log

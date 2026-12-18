@@ -10,6 +10,7 @@ import 'features/customer_app/core/theme/app_theme.dart' as cust_theme;
 import 'core/providers/theme_provider.dart';
 import 'core/providers/connectivity_provider.dart';
 import 'core/providers/realtime_provider.dart';
+import 'core/providers/supabase_provider.dart';
 import 'core/services/offline_queue_service.dart';
 import 'core/services/adaptive_notification_manager.dart';
 import 'core/services/notification_service.dart';
@@ -37,6 +38,10 @@ class _IzyheatAppState extends ConsumerState<IzyheatApp>
     NotificationService.onAppUpdateNotification = () {
       ref.read(appUpdateProvider.notifier).checkForUpdate(force: true);
     };
+    // Re-request Android 13+ notification permission once the Activity is attached
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      NotificationService.requestPermissions();
+    });
   }
 
   @override
@@ -50,6 +55,13 @@ class _IzyheatAppState extends ConsumerState<IzyheatApp>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       ref.read(appUpdateProvider.notifier).onAppResumed();
+      final profile = ref.read(currentProfileProvider);
+      if (profile != null && profile.id.isNotEmpty) {
+        NotificationService.registerDeviceToken(
+          ref.read(supabaseClientProvider),
+          profile.id,
+        );
+      }
     }
   }
 
@@ -67,11 +79,27 @@ class _IzyheatAppState extends ConsumerState<IzyheatApp>
     final profile = ref.watch(currentProfileProvider);
     final isCustomer = profile?.primaryRole == UserRole.customer;
 
+    // Keep realtime notifications active for logged-in users across all platforms & tablets
+    if (profile != null && profile.id.isNotEmpty) {
+      AdaptiveNotificationManager().initialize(
+        supabase: ref.read(supabaseClientProvider),
+        userId: profile.id,
+      );
+    } else {
+      AdaptiveNotificationManager().dispose();
+    }
+
     // Automatically flush queue when online status is restored
     ref.listen<bool>(isOnlineProvider, (previous, next) {
       if (next == true) {
         ref.read(offlineQueueProvider).processQueue(ref);
         ref.read(appUpdateProvider.notifier).checkForUpdate();
+        if (profile != null && profile.id.isNotEmpty) {
+          NotificationService.registerDeviceToken(
+            ref.read(supabaseClientProvider),
+            profile.id,
+          );
+        }
       }
     });
 

@@ -34,6 +34,8 @@ class NotificationService {
 
   static StreamSubscription<String>? _tokenRefreshSubscription;
   static bool _isInitialized = false;
+  static String? _lastRegisteredUserId;
+  static String? _lastRegisteredToken;
   static VoidCallback? onAppUpdateNotification;
   static const String kAppUpdateTopic = 'salesapp_android_production_updates';
 
@@ -284,6 +286,9 @@ class NotificationService {
     try {
       final token = await getDeviceToken();
       if (token != null && token.isNotEmpty) {
+        if (_lastRegisteredUserId == userId && _lastRegisteredToken == token) {
+          return;
+        }
         await supabase.from('fcm_tokens').upsert(
           {
             'user_id': userId,
@@ -293,6 +298,8 @@ class NotificationService {
           },
           onConflict: 'token',
         );
+        _lastRegisteredUserId = userId;
+        _lastRegisteredToken = token;
         debugPrint('✅ [FCM] Device token registered in Supabase for user $userId');
       }
 

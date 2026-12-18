@@ -1728,7 +1728,7 @@ class _InstallationDetailsScreenState
               final bool isBaseEditingEnabled =
                   !isClosed && !isManagerOnly && !lockedByPartialRequest;
               final bool canEditQty =
-                  isBaseEditingEnabled || (isAdminOnly && !isClosed && _adminQtyEditOverride);
+                  isBaseEditingEnabled || (isAdminOnly && _adminQtyEditOverride);
               final bool step5Done = _isStep5Satisfied(installation, items, isClosed);
 
               num totalLiveBalance = 0;
@@ -1793,7 +1793,7 @@ class _InstallationDetailsScreenState
                                     style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF0369A1)),
                                   ),
                                 ),
-                                if (isAdminOnly && !isClosed && !isBaseEditingEnabled)
+                                if (isAdminOnly && !isBaseEditingEnabled)
                                   TextButton.icon(
                                     onPressed: _isSavingInstalledQty
                                         ? null
@@ -3457,15 +3457,136 @@ class _InstallationDetailsScreenState
     );
   }
 
+  Future<InstallationReportType?> _pickInstallationReportType() async {
+    return showDialog<InstallationReportType>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text(
+          'Select Installation Report PDF',
+          style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _buildPdfTypeOption(
+              ctx,
+              type: InstallationReportType.full,
+              icon: Icons.description_outlined,
+              color: const Color(0xFF0284C7),
+              title: 'Full Installation Report',
+              subtitle: 'Complete report with all items & quantities',
+            ),
+            const SizedBox(height: 10),
+            _buildPdfTypeOption(
+              ctx,
+              type: InstallationReportType.installedOnly,
+              icon: Icons.check_circle_outline,
+              color: const Color(0xFF10B981),
+              title: 'Installed Qty Only',
+              subtitle: 'Only items with installed quantity > 0',
+            ),
+            const SizedBox(height: 10),
+            _buildPdfTypeOption(
+              ctx,
+              type: InstallationReportType.balanceOnly,
+              icon: Icons.pending_actions_outlined,
+              color: const Color(0xFFD97706),
+              title: 'Balance Qty Only',
+              subtitle: 'Only items with remaining balance quantity > 0',
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPdfTypeOption(
+    BuildContext ctx, {
+    required InstallationReportType type,
+    required IconData icon,
+    required Color color,
+    required String title,
+    required String subtitle,
+  }) {
+    return InkWell(
+      onTap: () => Navigator.pop(ctx, type),
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          border: Border.all(color: const Color(0xFFE2E8F0)),
+          borderRadius: BorderRadius.circular(12),
+          color: const Color(0xFFF8FAFC),
+        ),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Icon(icon, color: color, size: 20),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: 14,
+                      color: Color(0xFF0F172A),
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: Color(0xFF64748B),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Icon(Icons.chevron_right, color: Color(0xFF94A3B8), size: 20),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _viewInstallationPdf(Installation installation) async {
     if (_isPdfActionBusy) return;
+    final reportType = await _pickInstallationReportType();
+    if (reportType == null || !mounted) return;
+
     setState(() => _isPdfActionBusy = true);
 
     _showPdfLoadingDialog('Generating Installation Report...');
 
     try {
-      final pdfBytes =
-          await InstallationPdfService.generateCompletionReportPdf(installation);
+      final pdfBytes = await InstallationPdfService.generateCompletionReportPdf(
+        installation,
+        reportType: reportType,
+      );
+      final safeTicket =
+          installation.ticketNumber.replaceAll(RegExp(r'[/\\?%*:|"<>]'), '_');
+      final suffix = switch (reportType) {
+        InstallationReportType.full => '',
+        InstallationReportType.installedOnly => '_InstalledQty',
+        InstallationReportType.balanceOnly => '_BalanceQty',
+      };
       if (mounted) {
         Navigator.of(context, rootNavigator: true).pop();
         await Navigator.push(
@@ -3473,8 +3594,7 @@ class _InstallationDetailsScreenState
           MaterialPageRoute(
             builder: (ctx) => PdfPreviewScreen(
               pdfBytes: pdfBytes,
-              fileName:
-                  'InstallationReport_${installation.ticketNumber.replaceAll(RegExp(r'[/\\?%*:|"<>]'), '_')}.pdf',
+              fileName: 'InstallationReport_$safeTicket$suffix.pdf',
             ),
           ),
         );
@@ -3500,16 +3620,26 @@ class _InstallationDetailsScreenState
 
   Future<void> _shareInstallationPdf(Installation installation) async {
     if (_isPdfActionBusy) return;
+    final reportType = await _pickInstallationReportType();
+    if (reportType == null || !mounted) return;
+
     setState(() => _isPdfActionBusy = true);
 
     _showPdfLoadingDialog('Preparing PDF for sharing...');
 
     try {
-      final pdfBytes =
-          await InstallationPdfService.generateCompletionReportPdf(installation);
+      final pdfBytes = await InstallationPdfService.generateCompletionReportPdf(
+        installation,
+        reportType: reportType,
+      );
       final safeTicket =
           installation.ticketNumber.replaceAll(RegExp(r'[/\\?%*:|"<>]'), '_');
-      final filename = 'InstallationReport_$safeTicket.pdf';
+      final suffix = switch (reportType) {
+        InstallationReportType.full => '',
+        InstallationReportType.installedOnly => '_InstalledQty',
+        InstallationReportType.balanceOnly => '_BalanceQty',
+      };
+      final filename = 'InstallationReport_$safeTicket$suffix.pdf';
       if (mounted) {
         Navigator.of(context, rootNavigator: true).pop();
       }
@@ -3623,6 +3753,9 @@ class _InstallationDetailsScreenState
   }
 
   Widget _buildNocSection(Installation installation) {
+    final profile = ref.watch(currentProfileProvider);
+    final isAdminOnly = (profile?.primaryRole.isAdminEquivalent == true) ||
+        (profile?.roles.any((r) => r.isAdminEquivalent) == true);
     final isClosed = installation.status == 'closed' ||
         installation.status == 'resolved' ||
         installation.status == 'completed';
@@ -3833,8 +3966,10 @@ class _InstallationDetailsScreenState
                       Row(
                         children: [
                           Expanded(child: shareBtn),
-                          const SizedBox(width: 8),
-                          editBtn,
+                          if (isAdminOnly) ...[
+                            const SizedBox(width: 8),
+                            editBtn,
+                          ],
                         ],
                       ),
                     ],
@@ -3845,8 +3980,10 @@ class _InstallationDetailsScreenState
                     Expanded(child: previewBtn),
                     const SizedBox(width: 8),
                     Expanded(child: shareBtn),
-                    const SizedBox(width: 8),
-                    editBtn,
+                    if (isAdminOnly) ...[
+                      const SizedBox(width: 8),
+                      editBtn,
+                    ],
                   ],
                 );
               },

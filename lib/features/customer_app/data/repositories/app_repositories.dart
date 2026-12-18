@@ -539,14 +539,29 @@ class SupabaseAuthRepository implements AuthRepository {
     _pendingPhone = phone;
     loggedInPhone = phone;
     try {
-      await _supabase.auth.signInWithOtp(phone: phone);
+      await _supabase.auth.signInWithOtp(
+        phone: phone,
+        data: {'otp_channel': channel.name},
+      );
       _isMockMode = false;
     } catch (e) {
       final errStr = e.toString();
-      if (errStr.contains("phone_provider_disabled") || errStr.contains("Unsupported phone provider")) {
-        // Fallback to Dual-Channel AuthService (Fast2SMS & WhatsApp)
+      if (errStr.contains("phone_provider_disabled") ||
+          errStr.contains("Unsupported phone provider")) {
+        // Use secure backend Edge Function (send-customer-otp) for WhatsApp/SMS OTP
         _isMockMode = true;
-        await AuthService().requestOtp(phone: phone, channel: channel);
+        final res = await _supabase.functions.invoke(
+          'send-customer-otp',
+          body: {
+            'action': 'send',
+            'phone': phone,
+            'channel': channel.name,
+          },
+        );
+        final data = res.data;
+        if (data is Map && data['error'] != null) {
+          throw Exception(data['error'].toString());
+        }
       } else {
         rethrow;
       }
@@ -559,9 +574,21 @@ class SupabaseAuthRepository implements AuthRepository {
       throw Exception('Phone number not set. Please request OTP again.');
     }
     if (_isMockMode) {
-      final isValid = AuthService().verifyOtp(phone: _pendingPhone!, enteredOtp: otp);
+      final res = await _supabase.functions.invoke(
+        'send-customer-otp',
+        body: {
+          'action': 'verify',
+          'phone': _pendingPhone!,
+          'otp': otp,
+        },
+      );
+      final data = res.data;
+      if (data is Map && data['error'] != null) {
+        throw Exception(data['error'].toString());
+      }
+      final isValid = data is Map && data['verified'] == true;
       if (isValid) {
-        _mockUid = 'mock-user-${_pendingPhone!.replaceAll(RegExp(r'\D'), '')}';
+        _mockUid = 'cust-${_pendingPhone!.replaceAll(RegExp(r'\D'), '')}';
         try {
           final prefs = await SharedPreferences.getInstance();
           await prefs.setString('customer_session_uid', _mockUid!);

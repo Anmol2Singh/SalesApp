@@ -37,6 +37,40 @@ class AppUpdateNotifier extends Notifier<AppUpdateState> {
   http.Client? _downloadClient;
   List<String> _supportedAbis = const [];
 
+  /// Normalizes Flutter `--split-per-abi` versionCode offsets (1000+, 2000+, 3000+, 4000+)
+  /// back to the underlying pubspec build number when comparing against backend policy.
+  int _normalizeBuildNumber(int rawBuild, {int? policyReferenceBuild}) {
+    if (rawBuild >= 1000 &&
+        rawBuild < 10000 &&
+        (policyReferenceBuild == null || policyReferenceBuild < 1000)) {
+      final mod = rawBuild % 1000;
+      if (mod > 0) return mod;
+    }
+    return rawBuild;
+  }
+
+  /// Compares semantic version strings like "1.7.0" vs "1.7.3".
+  /// Returns negative if [a] < [b], 0 if equal, positive if [a] > [b].
+  int _compareVersionStrings(String a, String b) {
+    final pa = a
+        .split('+')[0]
+        .split('.')
+        .map((e) => int.tryParse(e.trim()) ?? 0)
+        .toList();
+    final pb = b
+        .split('+')[0]
+        .split('.')
+        .map((e) => int.tryParse(e.trim()) ?? 0)
+        .toList();
+    final len = pa.length > pb.length ? pa.length : pb.length;
+    for (int i = 0; i < len; i++) {
+      final va = i < pa.length ? pa[i] : 0;
+      final vb = i < pb.length ? pb[i] : 0;
+      if (va != vb) return va.compareTo(vb);
+    }
+    return 0;
+  }
+
   @override
   AppUpdateState build() {
     // Trigger initial check asynchronously on startup
@@ -72,8 +106,14 @@ class AppUpdateNotifier extends Notifier<AppUpdateState> {
     try {
       final pkg = await PackageInfo.fromPlatform();
       final installedVersion = pkg.version;
-      final installedBuild = int.tryParse(pkg.buildNumber) ?? 1;
+      final rawBuild = int.tryParse(pkg.buildNumber) ?? 1;
       final channel = ref.read(appReleaseChannelProvider);
+
+      final policy = await _fetchAuthoritativePolicy(channel);
+      final installedBuild = _normalizeBuildNumber(
+        rawBuild,
+        policyReferenceBuild: policy?.latestBuildNumber,
+      );
 
       state = state.copyWith(
         installedVersion: installedVersion,
@@ -81,12 +121,12 @@ class AppUpdateNotifier extends Notifier<AppUpdateState> {
         clearError: true,
       );
 
-      final policy = await _fetchAuthoritativePolicy(channel);
       if (policy != null) {
         await _cachePolicy(policy);
         await _evaluatePolicy(
           policy: policy,
           installedBuild: installedBuild,
+          installedVersion: installedVersion,
           channel: channel,
         );
       } else {
@@ -147,6 +187,7 @@ class AppUpdateNotifier extends Notifier<AppUpdateState> {
   Future<void> _evaluatePolicy({
     required AppVersionPolicy policy,
     required int installedBuild,
+    required String installedVersion,
     required String channel,
   }) async {
     final prefs = await SharedPreferences.getInstance();
@@ -168,12 +209,16 @@ class AppUpdateNotifier extends Notifier<AppUpdateState> {
     final policyUpdatedMs = policy.updatedAt.millisecondsSinceEpoch;
     final installedBeforePublish =
         installedAtMs != null && installedAtMs < policyUpdatedMs;
+    final isOlderVersionName =
+        _compareVersionStrings(installedVersion, policy.latestVersionName) < 0;
 
     // Force update if:
     // 1. Installed build is below minimum supported build, OR
-    // 2. This is a mandatory release published AFTER the user's current APK was
+    // 2. Installed version string is older than a mandatory latest version, OR
+    // 3. This is a mandatory release published AFTER the user's current APK was
     //    installed and the user hasn't completed this release_id yet.
     final needsMandatoryUpdate = installedBuild < policy.minSupportedBuild ||
+        (isMandatoryPolicy && isOlderVersionName) ||
         (isMandatoryPolicy &&
             installedBeforePublish &&
             policy.latestReleaseId != null &&
@@ -194,7 +239,7 @@ class AppUpdateNotifier extends Notifier<AppUpdateState> {
       return;
     }
 
-    if (installedBuild < policy.latestBuildNumber) {
+    if (installedBuild < policy.latestBuildNumber || isOlderVersionName) {
       state = state.copyWith(
         status: UpdateGateStatus.optionalUpdate,
         policy: policy,
@@ -490,8 +535,12 @@ class AppUpdateNotifier extends Notifier<AppUpdateState> {
     if (state.status == UpdateGateStatus.installing) {
       // User returned from installer without replacing process (e.g. cancelled)
       final pkg = await PackageInfo.fromPlatform();
-      final currentBuild = int.tryParse(pkg.buildNumber) ?? state.installedBuild;
+      final rawBuild = int.tryParse(pkg.buildNumber) ?? state.installedBuild;
       final policy = state.policy;
+      final currentBuild = _normalizeBuildNumber(
+        rawBuild,
+        policyReferenceBuild: policy?.latestBuildNumber,
+      );
       if (policy != null && currentBuild < policy.minSupportedBuild) {
         _recordEvent(
           policy: policy,

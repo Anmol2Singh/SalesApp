@@ -16,6 +16,7 @@ import 'noc_certificate_settings_screen.dart';
 import 'company_helpline_screen.dart';
 import 'amc_management_screen.dart';
 import 'admin_configuration_screen.dart';
+import 'whatsapp_logs_screen.dart';
 import '../../app_updates/screens/app_release_management_screen.dart';
 
 class AdminPanelScreen extends ConsumerWidget {
@@ -81,8 +82,8 @@ class AdminPanelScreen extends ConsumerWidget {
     }
 
     return DefaultTabController(
-      length: isSuperAdmin ? 10 : 9,
-      initialIndex: initialIndex.clamp(0, isSuperAdmin ? 9 : 8),
+      length: isSuperAdmin ? 11 : 10,
+      initialIndex: initialIndex.clamp(0, isSuperAdmin ? 10 : 9),
       child: Scaffold(
         backgroundColor: AppColors.background,
         appBar: AppBar(
@@ -124,6 +125,7 @@ class AdminPanelScreen extends ConsumerWidget {
                   const Tab(text: 'Company Helpline', icon: Icon(Icons.support_agent_outlined)),
                   const Tab(text: 'AMC Management', icon: Icon(Icons.verified_user_outlined)),
                   const Tab(text: 'Configuration', icon: Icon(Icons.settings_suggest_outlined)),
+                  const Tab(text: 'WhatsApp Logs', icon: Icon(Icons.chat_outlined)),
                   if (isSuperAdmin)
                     const Tab(text: 'App Releases', icon: Icon(Icons.system_update_outlined)),
                 ],
@@ -142,6 +144,7 @@ class AdminPanelScreen extends ConsumerWidget {
             const CompanyHelplineScreen(isEmbedded: true),
             const AmcManagementScreen(isEmbedded: true),
             const AdminConfigurationScreen(isEmbedded: true),
+            const WhatsAppLogsScreen(isEmbedded: true),
             if (isSuperAdmin) const AppReleaseManagementScreen(isEmbedded: true),
           ],
         ),

@@ -14,6 +14,12 @@ import '../../../core/services/pdf_service.dart';
 import '../../../core/models/pipeline.dart';
 import '../../pipelines/widgets/work_progress_box.dart';
 
+enum InstallationReportType {
+  full,
+  installedOnly,
+  balanceOnly,
+}
+
 class InstallationPdfService {
   /// Resolves the installed items for an installation:
   /// 1. Tries parsing from [INSTALLED_ITEMS:...] tag in notes
@@ -154,13 +160,95 @@ class InstallationPdfService {
   }
 
   static Future<Uint8List> generateCompletionReportPdf(
-      Installation installation) async {
+    Installation installation, {
+    InstallationReportType reportType = InstallationReportType.full,
+  }) async {
     final pdf = pw.Document();
     final generatedByName = await PdfService.resolveCurrentUserName();
 
-    final installedItems = await resolveInstallationItems(installation);
+    final rawItems = await resolveInstallationItems(installation);
+    final isClosed = installation.status == 'closed' ||
+        installation.status == 'resolved' ||
+        installation.status == 'completed';
+
+    String fmtQty(num val) =>
+        val % 1 == 0 ? val.toInt().toString() : val.toString();
+
+    final List<Map<String, dynamic>> installedItems = [];
+    for (final it in rawItems) {
+      final rawQty = it['qty'];
+      final totalNum = rawQty is num
+          ? rawQty
+          : (num.tryParse(rawQty?.toString() ?? '1') ?? 1);
+      final rawInstalled = it['installed_qty'];
+      final installedNum = rawInstalled != null
+          ? (rawInstalled is num
+              ? rawInstalled
+              : (num.tryParse(rawInstalled.toString()) ?? 0))
+          : (isClosed ? totalNum : 0);
+      final clampedInstalled = installedNum.clamp(0, totalNum);
+      final balanceNum = (totalNum - clampedInstalled).clamp(0, totalNum);
+
+      if (reportType == InstallationReportType.installedOnly &&
+          clampedInstalled <= 0.0001) {
+        continue;
+      }
+      if (reportType == InstallationReportType.balanceOnly &&
+          balanceNum <= 0.0001) {
+        continue;
+      }
+
+      String displayQty;
+      if (reportType == InstallationReportType.installedOnly) {
+        displayQty = fmtQty(clampedInstalled);
+      } else if (reportType == InstallationReportType.balanceOnly) {
+        displayQty = fmtQty(balanceNum);
+      } else {
+        final qtyStr = fmtQty(totalNum);
+        displayQty = (rawInstalled != null &&
+                (totalNum - clampedInstalled).abs() > 0.0001)
+            ? '${fmtQty(clampedInstalled)} / $qtyStr'
+            : qtyStr;
+      }
+
+      installedItems.add({
+        ...it,
+        '_displayQty': displayQty,
+      });
+    }
+
+    final reportHeaderTitle = switch (reportType) {
+      InstallationReportType.full => 'INSTALLATION COMPLETION REPORT',
+      InstallationReportType.installedOnly =>
+        'INSTALLATION REPORT - INSTALLED QTY',
+      InstallationReportType.balanceOnly =>
+        'INSTALLATION REPORT - BALANCE QTY',
+    };
+    final itemsSectionTitle = switch (reportType) {
+      InstallationReportType.full =>
+        'INSTALLED ITEMS & EQUIPMENT (FROM DELIVERY CHALLAN)',
+      InstallationReportType.installedOnly =>
+        'INSTALLED ITEMS & EQUIPMENT (INSTALLED QTY)',
+      InstallationReportType.balanceOnly =>
+        'BALANCE ITEMS & EQUIPMENT (PENDING QTY)',
+    };
+    final itemsBadgeText = switch (reportType) {
+      InstallationReportType.full => '${installedItems.length} Item(s) Verified',
+      InstallationReportType.installedOnly =>
+        '${installedItems.length} Item(s) Installed',
+      InstallationReportType.balanceOnly =>
+        '${installedItems.length} Item(s) Balance',
+    };
+    final emptyItemsText = switch (reportType) {
+      InstallationReportType.full =>
+        'Standard system equipment installed and commissioned as per technical specifications.',
+      InstallationReportType.installedOnly =>
+        'No installed quantities have been recorded yet.',
+      InstallationReportType.balanceOnly =>
+        'All items are fully installed (Balance Qty = 0).',
+    };
     Map<String, dynamic>? unlockRequest;
-    final unlockMatch = RegExp(r'\[UNLOCK_REQUEST:(\{.*?\})\]')
+    final unlockMatch = RegExp(r'\[UNLOCK_REQUEST:\s*(\{.*?\})\s*\]', dotAll: true)
         .firstMatch(installation.notes ?? '');
     if (unlockMatch != null) {
       try {
@@ -176,10 +264,12 @@ class InstallationPdfService {
     final unlockStatus = unlockRequest?['status']?.toString().trim() ?? '';
 
     final cleanNotes = (installation.notes ?? '')
+        .replaceAll(RegExp(r'\[INSTALLED_ITEMS:\s*\[.*?\]\s*\]', dotAll: true), '')
         .replaceAll(RegExp(r'\[INSTALLED_ITEMS:.*?\]', dotAll: true), '')
-        .replaceAll(RegExp(r'\[UNLOCK_REQUEST:\{.*?\}\]'), '')
+        .replaceAll(RegExp(r'\[UNLOCK_REQUEST:\s*\{.*?\}\s*\]', dotAll: true), '')
         .replaceAll(RegExp(r'Installed Items:[^\n]+(\n)?'), '')
         .replaceAll(RegExp(r'Deal ID:[^\n]+(\n)?'), '')
+        .replaceAll(RegExp(r'^\s*\]\s*$', multiLine: true), '')
         .trim();
 
     final resolvedConfig = await PdfService.resolveTemplateConfig(null);
@@ -302,7 +392,7 @@ class InstallationPdfService {
                 mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                 children: [
                   pw.Text(
-                    'INSTALLATION COMPLETION REPORT',
+                    reportHeaderTitle,
                     style: pw.TextStyle(
                       color: PdfColors.white,
                       fontSize: 12,
@@ -501,43 +591,6 @@ class InstallationPdfService {
                 ],
               ),
             ),
-            if (partialReason.isNotEmpty) ...[
-              pw.SizedBox(height: 10),
-              pw.Container(
-                width: double.infinity,
-                padding: const pw.EdgeInsets.all(10),
-                decoration: pw.BoxDecoration(
-                  color: PdfColor.fromHex('#FFFBEB'),
-                  border: pw.Border.all(color: PdfColor.fromHex('#FDE68A')),
-                  borderRadius: const pw.BorderRadius.all(pw.Radius.circular(6)),
-                ),
-                child: pw.Column(
-                  crossAxisAlignment: pw.CrossAxisAlignment.start,
-                  children: [
-                    pw.Text(
-                      unlockStatus == 'approved' && unlockApprovedBy.isNotEmpty
-                          ? 'PARTIAL COMPLETION REASON (APPROVED BY ${unlockApprovedBy.toUpperCase()})'
-                          : 'PARTIAL COMPLETION REASON',
-                      style: pw.TextStyle(
-                        fontSize: 8.5,
-                        fontWeight: pw.FontWeight.bold,
-                        color: PdfColor.fromHex('#92400E'),
-                      ),
-                    ),
-                    pw.SizedBox(height: 4),
-                    pw.Text(
-                      partialReason,
-                      style: pw.TextStyle(
-                        fontSize: 9,
-                        color: PdfColor.fromHex('#1E293B'),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-            pw.SizedBox(height: 12),
-
             // Installed Items & Equipment Section (From Delivery Challan)
             pw.Container(
               width: double.infinity,
@@ -553,7 +606,7 @@ class InstallationPdfService {
                     mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                     children: [
                       pw.Text(
-                        'INSTALLED ITEMS & EQUIPMENT (FROM DELIVERY CHALLAN)',
+                        itemsSectionTitle,
                         style: pw.TextStyle(
                           fontSize: 9.5,
                           fontWeight: pw.FontWeight.bold,
@@ -562,11 +615,13 @@ class InstallationPdfService {
                       ),
                       if (installedItems.isNotEmpty)
                         pw.Text(
-                          '${installedItems.length} Item(s) Verified',
+                          itemsBadgeText,
                           style: pw.TextStyle(
                             fontSize: 8.5,
                             fontWeight: pw.FontWeight.bold,
-                            color: PdfColors.green800,
+                            color: reportType == InstallationReportType.balanceOnly
+                                ? PdfColors.orange800
+                                : PdfColors.green800,
                           ),
                         ),
                     ],
@@ -576,7 +631,7 @@ class InstallationPdfService {
                     pw.Padding(
                       padding: const pw.EdgeInsets.symmetric(vertical: 4),
                       child: pw.Text(
-                        'Standard system equipment installed and commissioned as per technical specifications.',
+                        emptyItemsText,
                         style: pw.TextStyle(
                             fontSize: 8.5,
                             color: PdfColors.grey700,
@@ -657,21 +712,8 @@ class InstallationPdfService {
                                   it['name'] ??
                                   'Item ${i + 1}')
                               .toString();
-                          final rawQty = it['qty'];
-                          final qtyStr = (rawQty is num && rawQty % 1 == 0)
-                              ? rawQty.toInt().toString()
-                              : (rawQty?.toString() ?? '1');
-                          final rawInstalled = it['installed_qty'];
-                          final installedNum = rawInstalled is num
-                              ? rawInstalled
-                              : num.tryParse(rawInstalled?.toString() ?? '');
-                          final totalNum = rawQty is num
-                              ? rawQty
-                              : (num.tryParse(rawQty?.toString() ?? '1') ?? 1);
-                          final displayQty = (installedNum != null &&
-                                  (totalNum - installedNum).abs() > 0.0001)
-                              ? '${installedNum % 1 == 0 ? installedNum.toInt() : installedNum} / $qtyStr'
-                              : qtyStr;
+                          final displayQty =
+                              (it['_displayQty'] ?? it['qty'] ?? '1').toString();
                           final uom = (it['uom'] ?? 'NOS').toString();
                           final remark = (it['remark'] ?? '-').toString();
                           final isEven = i % 2 == 0;
@@ -731,43 +773,6 @@ class InstallationPdfService {
                 ],
               ),
             ),
-            if (partialReason.isNotEmpty) ...[
-              pw.SizedBox(height: 10),
-              pw.Container(
-                width: double.infinity,
-                padding: const pw.EdgeInsets.all(10),
-                decoration: pw.BoxDecoration(
-                  color: PdfColor.fromHex('#FFFBEB'),
-                  border: pw.Border.all(color: PdfColor.fromHex('#FDE68A')),
-                  borderRadius: const pw.BorderRadius.all(pw.Radius.circular(6)),
-                ),
-                child: pw.Column(
-                  crossAxisAlignment: pw.CrossAxisAlignment.start,
-                  children: [
-                    pw.Text(
-                      unlockStatus == 'approved' && unlockApprovedBy.isNotEmpty
-                          ? 'PARTIAL COMPLETION REASON (APPROVED BY ${unlockApprovedBy.toUpperCase()})'
-                          : 'PARTIAL COMPLETION REASON',
-                      style: pw.TextStyle(
-                        fontSize: 8.5,
-                        fontWeight: pw.FontWeight.bold,
-                        color: PdfColor.fromHex('#92400E'),
-                      ),
-                    ),
-                    pw.SizedBox(height: 4),
-                    pw.Text(
-                      partialReason,
-                      style: pw.TextStyle(
-                        fontSize: 9,
-                        color: PdfColor.fromHex('#1E293B'),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-            pw.SizedBox(height: 12),
-
             // Signatures Section
             pw.Container(
               padding: const pw.EdgeInsets.all(12),
@@ -919,11 +924,22 @@ class InstallationPdfService {
     }
   }
 
-  static Future<void> shareCompletionReport(Installation installation) async {
-    final pdfBytes = await generateCompletionReportPdf(installation);
+  static Future<void> shareCompletionReport(
+    Installation installation, {
+    InstallationReportType reportType = InstallationReportType.full,
+  }) async {
+    final pdfBytes = await generateCompletionReportPdf(
+      installation,
+      reportType: reportType,
+    );
     final safeTicket =
         installation.ticketNumber.replaceAll(RegExp(r'[/\\?%*:|"<>]'), '_');
-    final filename = 'InstallationReport_$safeTicket.pdf';
+    final suffix = switch (reportType) {
+      InstallationReportType.full => '',
+      InstallationReportType.installedOnly => '_InstalledQty',
+      InstallationReportType.balanceOnly => '_BalanceQty',
+    };
+    final filename = 'InstallationReport_$safeTicket$suffix.pdf';
     await sharePdfBytes(
       pdfBytes,
       filename,
