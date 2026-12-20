@@ -825,30 +825,262 @@ class CustomerDetailScreen extends ConsumerWidget {
         selected = await showModalBottomSheet<Customer>(
           context: context,
           isScrollControlled: true,
-          showDragHandle: true,
-          builder: (sheetContext) => SafeArea(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.65,
-              ),
-              child: ListView(
-                shrinkWrap: true,
-                padding: AppSpacing.pagePadding,
-                children: [
-                  Text('Select customer profile',
-                      style: Theme.of(sheetContext).textTheme.titleLarge),
-                  for (final candidate in [base, ...profiles])
-                    ListTile(
-                      title: Text(candidate.companyName),
-                      subtitle: candidate.id == base.id
-                          ? const Text('Base customer')
-                          : null,
-                      onTap: () => Navigator.of(sheetContext).pop(candidate),
-                    ),
-                ],
-              ),
-            ),
+          backgroundColor: Colors.white,
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
           ),
+          showDragHandle: true,
+          builder: (sheetContext) {
+            final allCandidates = [base, ...profiles];
+            return SafeArea(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.7,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+                      child: Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: AppColors.primary.withValues(alpha: 0.1),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: const Icon(
+                              Icons.apartment_rounded,
+                              color: AppColors.primary,
+                              size: 22,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Select Customer Profile',
+                                  style: Theme.of(sheetContext)
+                                      .textTheme
+                                      .titleMedium
+                                      ?.copyWith(
+                                        fontWeight: FontWeight.w800,
+                                        color: const Color(0xFF0F172A),
+                                      ),
+                                ),
+                                const SizedBox(height: 2),
+                                const Text(
+                                  'Choose which billing entity this new deal belongs to',
+                                  style: TextStyle(
+                                    fontFamily: 'Inter',
+                                    fontSize: 12,
+                                    color: Color(0xFF64748B),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    Flexible(
+                      child: ListView.separated(
+                        shrinkWrap: true,
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+                        itemCount: allCandidates.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 10),
+                        itemBuilder: (_, idx) {
+                          final candidate = allCandidates[idx];
+                          final isBase = candidate.id == base.id;
+                          final initial = candidate.companyName.trim().isNotEmpty
+                              ? candidate.companyName.trim()[0].toUpperCase()
+                              : 'C';
+                          final contact = candidate.contactPerson?.trim() ?? '';
+                          final phone = candidate.phone?.trim() ?? '';
+                          final address = candidate.address?.trim() ?? '';
+
+                          return Material(
+                            color: isBase
+                                ? const Color(0xFFF8FAFC)
+                                : Colors.white,
+                            borderRadius: BorderRadius.circular(14),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(14),
+                              onTap: () =>
+                                  Navigator.of(sheetContext).pop(candidate),
+                              child: Container(
+                                padding: const EdgeInsets.all(14),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: isBase
+                                        ? AppColors.primary
+                                            .withValues(alpha: 0.35)
+                                        : const Color(0xFFE2E8F0),
+                                    width: isBase ? 1.4 : 1,
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    CircleAvatar(
+                                      radius: 21,
+                                      backgroundColor: isBase
+                                          ? AppColors.primary
+                                          : const Color(0xFFE0E7FF),
+                                      child: Text(
+                                        initial,
+                                        style: TextStyle(
+                                          fontFamily: 'Inter',
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w800,
+                                          color: isBase
+                                              ? Colors.white
+                                              : const Color(0xFF3730A3),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              Expanded(
+                                                child: Text(
+                                                  candidate.companyName,
+                                                  style: const TextStyle(
+                                                    fontFamily: 'Inter',
+                                                    fontSize: 14.5,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: Color(0xFF0F172A),
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 6),
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                        horizontal: 7,
+                                                        vertical: 2),
+                                                decoration: BoxDecoration(
+                                                  color: isBase
+                                                      ? AppColors.primary
+                                                          .withValues(
+                                                              alpha: 0.1)
+                                                      : const Color(0xFFEEF2FF),
+                                                  borderRadius:
+                                                      BorderRadius.circular(6),
+                                                ),
+                                                child: Text(
+                                                  isBase ? 'BASE' : 'PROFILE',
+                                                  style: TextStyle(
+                                                    fontFamily: 'Inter',
+                                                    fontSize: 9.5,
+                                                    fontWeight: FontWeight.w800,
+                                                    color: isBase
+                                                        ? AppColors.primary
+                                                        : const Color(
+                                                            0xFF4338CA),
+                                                    letterSpacing: 0.4,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          if (contact.isNotEmpty) ...[
+                                            const SizedBox(height: 3),
+                                            Text(
+                                              contact,
+                                              style: const TextStyle(
+                                                fontFamily: 'Inter',
+                                                fontSize: 12,
+                                                color: Color(0xFF475569),
+                                              ),
+                                            ),
+                                          ],
+                                          if (phone.isNotEmpty ||
+                                              address.isNotEmpty) ...[
+                                            const SizedBox(height: 6),
+                                            Wrap(
+                                              spacing: 8,
+                                              runSpacing: 4,
+                                              children: [
+                                                if (phone.isNotEmpty)
+                                                  Row(
+                                                    mainAxisSize:
+                                                        MainAxisSize.min,
+                                                    children: [
+                                                      const Icon(
+                                                        Icons.phone_outlined,
+                                                        size: 12,
+                                                        color:
+                                                            Color(0xFF64748B),
+                                                      ),
+                                                      const SizedBox(width: 3),
+                                                      Text(
+                                                        phone,
+                                                        style: const TextStyle(
+                                                          fontSize: 11.5,
+                                                          color:
+                                                              Color(0xFF64748B),
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                if (address.isNotEmpty)
+                                                  Row(
+                                                    mainAxisSize:
+                                                        MainAxisSize.min,
+                                                    children: [
+                                                      const Icon(
+                                                        Icons
+                                                            .location_on_outlined,
+                                                        size: 12,
+                                                        color:
+                                                            Color(0xFF64748B),
+                                                      ),
+                                                      const SizedBox(width: 3),
+                                                      Text(
+                                                        address,
+                                                        style: const TextStyle(
+                                                          fontSize: 11.5,
+                                                          color:
+                                                              Color(0xFF64748B),
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                              ],
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    const Icon(
+                                      Icons.chevron_right_rounded,
+                                      color: Color(0xFF94A3B8),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
         );
       }
       if (selected == null || !context.mounted) return;
@@ -1176,17 +1408,68 @@ class _InfoCard extends ConsumerWidget {
                   ),
                   if (canAssign) ...[
                     const SizedBox(width: 8),
-                    ElevatedButton(
-                      onPressed: () => _showAssignCustomerSheet(context, ref, customer),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.amber.shade800,
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                        minimumSize: Size.zero,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                      ),
-                      child: const Text('Reassign', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        ElevatedButton(
+                          onPressed: () => _showAssignCustomerSheet(context, ref, customer),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Colors.amber.shade800,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                          ),
+                          child: const Text('Reassign', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                        ),
+                        const SizedBox(height: 6),
+                        OutlinedButton(
+                          onPressed: () async {
+                            try {
+                              final cleanNotes = (customer.notes ?? '')
+                                  .replaceAll(
+                                      RegExp(r'\[REASSIGNMENT_REQUEST:[^\]]*\]'),
+                                      '')
+                                  .replaceAll(RegExp(r'\n{3,}'), '\n\n')
+                                  .trim();
+                              await ref.read(supabaseClientProvider).from('customers').update({
+                                'reassignment_requested': false,
+                                'notes': cleanNotes.isEmpty ? null : cleanNotes,
+                              }).eq('id', customer.id);
+                              ref.invalidate(customerDetailProvider(customer.id));
+                              ref.invalidate(customersNotifierProvider);
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('✓ Reassign request removed.'),
+                                    backgroundColor: AppColors.success,
+                                  ),
+                                );
+                              }
+                            } catch (e) {
+                              if (context.mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text('Failed to remove request: $e'),
+                                    backgroundColor: AppColors.error,
+                                  ),
+                                );
+                              }
+                            }
+                          },
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: Colors.brown.shade700,
+                            side: BorderSide(color: Colors.amber.shade600),
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                          ),
+                          child: const Text('Remove', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                        ),
+                      ],
                     ),
                   ],
                 ],

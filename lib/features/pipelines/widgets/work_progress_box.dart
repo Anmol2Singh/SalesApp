@@ -15,6 +15,7 @@ import '../../auth/providers/auth_provider.dart';
 import '../../../core/models/product.dart';
 import '../../../core/models/sales_order.dart';
 import '../../../core/models/factory_order.dart';
+import '../../../core/models/purchase_order.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/providers/supabase_provider.dart';
 import '../../../core/services/pdf_service.dart';
@@ -30,6 +31,7 @@ import '../../quotation_generator/services/qg_noc_extractor.dart';
 import '../../quotation_generator/ui/widgets/noc_signatures_dialog.dart';
 import '../../quotation_generator/ui/widgets/noc_copy_picker_dialog.dart';
 import '../../quotation/services/quotation_pdf_launcher.dart';
+import '../../factory_order/screens/factory_order_screen.dart';
 
 /// Helper service for Work Progress metadata persistence & live evaluations.
 class WorkProgressService {
@@ -1128,7 +1130,8 @@ class _WorkProgressBoxState extends ConsumerState<WorkProgressBox> {
       final st = (t['status']?.toString() ?? '').toLowerCase().trim();
       return st != 'resolved' && st != 'closed' && st != 'completed';
     });
-    final bool canBookAnother = !hasOngoing || isAdminUser;
+    final bool isDealLocked = widget.pipeline.status == PipelineStatus.completed;
+    final bool canBookAnother = !isDealLocked && (!hasOngoing || isAdminUser);
     final Color accentColor =
         _isInstallationCompleted ? AppColors.success : const Color(0xFFD97706);
 
@@ -1550,7 +1553,7 @@ class _WorkProgressBoxState extends ConsumerState<WorkProgressBox> {
                   ),
                 ),
 
-                // Footer Actions
+                // Footer Actions (Horizontal row)
                 Container(
                   width: double.infinity,
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
@@ -1560,98 +1563,122 @@ class _WorkProgressBoxState extends ConsumerState<WorkProgressBox> {
                       top: BorderSide(color: Color(0xFFE2E8F0)),
                     ),
                   ),
-                  child: Wrap(
-                    alignment: WrapAlignment.end,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    spacing: 8,
-                    runSpacing: 8,
+                  child: Row(
                     children: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(ctx),
-                        style: TextButton.styleFrom(
-                          foregroundColor: const Color(0xFF475569),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 14, vertical: 10),
-                        ),
-                        child: const Text(
-                          'Close',
-                          style: TextStyle(fontWeight: FontWeight.w600),
-                        ),
-                      ),
-                      if (_dealInstallations.isNotEmpty)
-                        OutlinedButton.icon(
-                          icon: Icon(
-                            canBookAnother ? Icons.add : Icons.lock_outline,
-                            size: 15,
+                      if (_dealInstallations.isNotEmpty && !isDealLocked) ...[
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            icon: Icon(
+                              canBookAnother ? Icons.add : Icons.lock_outline,
+                              size: 15,
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 11),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                            ),
+                            label: Text(
+                              canBookAnother
+                                  ? 'Book Another Ticket'
+                                  : 'Ticket Locked',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            onPressed: canBookAnother
+                                ? () async {
+                                    Navigator.pop(ctx);
+                                    await context.push(
+                                        '${AppRoutes.bookInstallation}?customerId=${widget.pipeline.customerId}&dealId=${widget.pipeline.id}');
+                                    _fetchAuxData();
+                                  }
+                                : null,
                           ),
-                          style: OutlinedButton.styleFrom(
+                        ),
+                        const SizedBox(width: 8),
+                      ] else if (_dealInstallations.isEmpty && isDealLocked) ...[
+                        Expanded(
+                          child: TextButton(
+                            onPressed: () => Navigator.pop(ctx),
+                            style: TextButton.styleFrom(
+                              foregroundColor: const Color(0xFF475569),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 14, vertical: 11),
+                            ),
+                            child: const Text(
+                              'Close',
+                              style: TextStyle(fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                        ),
+                      ] else ...[
+                        TextButton(
+                          onPressed: () => Navigator.pop(ctx),
+                          style: TextButton.styleFrom(
+                            foregroundColor: const Color(0xFF475569),
                             padding: const EdgeInsets.symmetric(
-                                horizontal: 12, vertical: 10),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10),
-                            ),
+                                horizontal: 14, vertical: 11),
                           ),
-                          label: Text(
-                            canBookAnother
-                                ? 'Book Another Ticket'
-                                : 'Ticket Locked',
-                            style: const TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
-                            ),
+                          child: const Text(
+                            'Close',
+                            style: TextStyle(fontWeight: FontWeight.w600),
                           ),
-                          onPressed: canBookAnother
-                              ? () async {
-                                  Navigator.pop(ctx);
+                        ),
+                        const SizedBox(width: 8),
+                      ],
+                      if (_dealInstallations.isNotEmpty || !isDealLocked)
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.primary,
+                              foregroundColor: Colors.white,
+                              elevation: 0,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 11),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                            ),
+                            onPressed: () async {
+                              Navigator.pop(ctx);
+                              if (_dealInstallations.isNotEmpty) {
+                                if (_installationId != null &&
+                                    _installationId!.isNotEmpty) {
                                   await context.push(
-                                      '${AppRoutes.bookInstallation}?customerId=${widget.pipeline.customerId}&dealId=${widget.pipeline.id}');
-                                  _fetchAuxData();
+                                      '/installations/details/$_installationId');
+                                } else {
+                                  await context.push(AppRoutes.installationsList);
                                 }
-                              : null,
-                        ),
-                      ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.primary,
-                          foregroundColor: Colors.white,
-                          elevation: 0,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 16, vertical: 11),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
+                              } else {
+                                await context.push(
+                                    '${AppRoutes.bookInstallation}?customerId=${widget.pipeline.customerId}&dealId=${widget.pipeline.id}');
+                              }
+                              _fetchAuxData();
+                            },
+                            icon: Icon(
+                              _dealInstallations.isNotEmpty
+                                  ? Icons.open_in_new_rounded
+                                  : Icons.add_task_rounded,
+                              size: 16,
+                            ),
+                            label: Text(
+                              _dealInstallations.isNotEmpty
+                                  ? 'View Latest Ticket'
+                                  : 'Book Installation Ticket',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
                           ),
                         ),
-                        onPressed: () async {
-                          Navigator.pop(ctx);
-                          if (_dealInstallations.isNotEmpty) {
-                            if (_installationId != null &&
-                                _installationId!.isNotEmpty) {
-                              await context.push(
-                                  '/installations/details/$_installationId');
-                            } else {
-                              await context.push(AppRoutes.installationsList);
-                            }
-                          } else {
-                            await context.push(
-                                '${AppRoutes.bookInstallation}?customerId=${widget.pipeline.customerId}&dealId=${widget.pipeline.id}');
-                          }
-                          _fetchAuxData();
-                        },
-                        icon: Icon(
-                          _dealInstallations.isNotEmpty
-                              ? Icons.open_in_new_rounded
-                              : Icons.add_task_rounded,
-                          size: 16,
-                        ),
-                        label: Text(
-                          _dealInstallations.isNotEmpty
-                              ? 'View Latest Ticket'
-                              : 'Book Installation Ticket',
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
                     ],
                   ),
                 ),
@@ -2044,7 +2071,9 @@ class _WorkProgressBoxState extends ConsumerState<WorkProgressBox> {
     final bool siteBoqDone = pipeline.boq != null &&
         (pipeline.boq!.items.any((i) => i.scope == 'customer') || pipeline.boq!.extraFields.isNotEmpty || pipeline.boq!.isSubmitted);
     final bool siteReady = meta['site_ready'] == true ||
-        (pipeline.purchaseOrder != null && pipeline.purchaseOrder!.items.isNotEmpty);
+        (pipeline.purchaseOrder != null &&
+            (pipeline.purchaseOrder!.status == PurchaseOrderStatus.ordered ||
+                pipeline.purchaseOrder!.status == PurchaseOrderStatus.received));
     final bool siteDispatched = meta['site_dispatched'] == true || deliveryChallans.isNotEmpty;
 
     int siteProgressCount = 0;
@@ -2470,10 +2499,63 @@ class _WorkProgressBoxState extends ConsumerState<WorkProgressBox> {
 
                 const SizedBox(height: 12),
 
+                // Sub-Card C: Store Items Track (BOQ -> Store Items -> PDF)
+                () {
+                  final bool isBoqGenerated = siteBoqDone || factoryBoqDone;
+                  final bool isStoreConfirmed =
+                      pipeline.factoryOrder?.storeBalanceConfirmed == true;
+                  final bool hasStorePdf =
+                      pipeline.factoryOrder?.storeItemsPdfUrl != null &&
+                          pipeline.factoryOrder!.storeItemsPdfUrl!.isNotEmpty;
+                  int storeProgressCount = 0;
+                  if (isBoqGenerated) storeProgressCount++;
+                  if (isStoreConfirmed) storeProgressCount++;
+                  if (hasStorePdf) storeProgressCount++;
+
+                  Future<void> openStoreItemsPage() async {
+                    await Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => FactoryOrderScreen(
+                          pipelineId: pipeline.id,
+                          storeItemsOnly: true,
+                        ),
+                      ),
+                    );
+                    if (mounted) {
+                      ref.invalidate(pipelineDetailProvider(pipeline.id));
+                    }
+                  }
+
+                  return _buildSubTrackCard(
+                    icon: Icons.inventory_2_outlined,
+                    trackTitle: 'Store Items',
+                    progressFractionText: '$storeProgressCount/3',
+                    step1Title: 'BOQ',
+                    step1Done: isBoqGenerated,
+                    step2Title: 'Store Items',
+                    step2Done: isStoreConfirmed,
+                    step2Active: isBoqGenerated && !isStoreConfirmed,
+                    onTapStep2: isBoqGenerated ? openStoreItemsPage : null,
+                    step3Title: 'PDF',
+                    step3Done: hasStorePdf,
+                    step3Active: isStoreConfirmed && !hasStorePdf,
+                    onTapStep3: isBoqGenerated ? openStoreItemsPage : null,
+                    showAction: isBoqGenerated,
+                    actionButtonText: hasStorePdf
+                        ? 'Enter Available Store Items ✓'
+                        : 'Enter Available Store Items',
+                    isActionDone: hasStorePdf,
+                    onAction: isBoqGenerated ? openStoreItemsPage : null,
+                  );
+                }(),
+
+                const SizedBox(height: 12),
+
                 // Dedicated Slot: Delivery Challans
                 _buildDeliveryChallansSlot(
                   deliveryChallans,
-                  canGenerate: canGenerateDeliveryChallan,
+                  canGenerate: canGenerateDeliveryChallan &&
+                      pipeline.status != PipelineStatus.completed,
                   isDispatchStepReached: step2SalesOrderDone,
                 ),
 

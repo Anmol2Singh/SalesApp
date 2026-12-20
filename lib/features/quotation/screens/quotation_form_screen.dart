@@ -10,6 +10,7 @@ import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/global_click_guard.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/models/quotation.dart';
 import '../../../core/models/customer.dart';
@@ -1549,6 +1550,7 @@ class _QuotationFormScreenState extends ConsumerState<QuotationFormScreen> {
   double get _roundOffAmount => _grandTotal - _unroundedTotal;
 
   Future<void> _saveDraft() async {
+    if (_isSaving || !GlobalClickGuard.canClick(cooldownMs: 800)) return;
     if (!_formKey.currentState!.validate()) return;
     if (!_validatePaymentTerms()) return;
     setState(() => _isSaving = true);
@@ -1571,6 +1573,7 @@ class _QuotationFormScreenState extends ConsumerState<QuotationFormScreen> {
   }
 
   Future<void> _approveQuotation() async {
+    if (_isSaving || !GlobalClickGuard.canClick(cooldownMs: 800)) return;
     setState(() => _isSaving = true);
     try {
       final supabase = ref.read(supabaseClientProvider);
@@ -1765,6 +1768,7 @@ class _QuotationFormScreenState extends ConsumerState<QuotationFormScreen> {
   }
 
   Future<void> _confirmQuotation() async {
+    if (_isSaving || !GlobalClickGuard.canClick(cooldownMs: 800)) return;
     final profile = ref.read(currentProfileProvider);
     if (profile?.primaryRole == UserRole.crmStaff) {
       _showError(

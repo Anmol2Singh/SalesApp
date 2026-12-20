@@ -1012,28 +1012,39 @@ class _InstallationDetailsScreenState
   void _showImagePreview(BuildContext context, String url) {
     showDialog(
       context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.92),
       builder: (ctx) => Dialog(
-        backgroundColor: Colors.black.withValues(alpha: 0.9),
-        insetPadding: const EdgeInsets.all(12),
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            InteractiveViewer(
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: _buildImage(url, fit: BoxFit.contain),
+        backgroundColor: Colors.transparent,
+        insetPadding: EdgeInsets.zero,
+        child: SizedBox.expand(
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: InteractiveViewer(
+                  panEnabled: true,
+                  minScale: 0.8,
+                  maxScale: 5.0,
+                  child: Center(
+                    child: _buildImage(url, fit: BoxFit.contain),
+                  ),
+                ),
               ),
-            ),
-            Positioned(
-              top: 10,
-              right: 10,
-              child: IconButton(
-                icon: const Icon(Icons.close_rounded,
-                    color: Colors.white, size: 30),
-                onPressed: () => Navigator.pop(ctx),
+              Positioned(
+                top: 12,
+                right: 12,
+                child: SafeArea(
+                  child: CircleAvatar(
+                    backgroundColor: Colors.black.withValues(alpha: 0.6),
+                    child: IconButton(
+                      icon: const Icon(Icons.close_rounded,
+                          color: Colors.white, size: 24),
+                      onPressed: () => Navigator.pop(ctx),
+                    ),
+                  ),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

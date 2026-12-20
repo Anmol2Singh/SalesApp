@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/global_click_guard.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/models/boq.dart';
 import '../../../core/models/customer.dart';
@@ -223,6 +224,7 @@ class _BoqFormScreenState extends ConsumerState<BoqFormScreen> {
   }
 
   Future<void> _submitBoq() async {
+    if (_isSaving || !GlobalClickGuard.canClick(cooldownMs: 800)) return;
     if (!_formKey.currentState!.validate()) return;
     if (!_validateBoqItems()) return;
 

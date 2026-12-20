@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/models/user_role.dart';
+import '../../../core/models/profile.dart';
 import '../../../core/widgets/shimmer_loader.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../models/daily_task_model.dart';
@@ -290,7 +291,7 @@ class _DailyTasksScreenState extends ConsumerState<DailyTasksScreen> {
     BuildContext context,
     AsyncValue<List<DailyTask>> tasksAsync,
     DailyTaskFilter filter,
-    dynamic profile, {
+    Profile? profile, {
     bool canFilterByUser = false,
   }) {
     final tasks = tasksAsync.value ?? [];
@@ -819,7 +820,7 @@ class _DailyTasksScreenState extends ConsumerState<DailyTasksScreen> {
   Widget _buildTaskCard(
     BuildContext context,
     DailyTask task,
-    dynamic profile,
+    Profile? profile,
     bool isWide,
   ) {
     final bool isManagerOnly = profile?.roles.contains(UserRole.manager) == true &&

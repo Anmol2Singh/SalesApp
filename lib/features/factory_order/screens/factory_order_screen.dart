@@ -108,8 +108,13 @@ class FactoryCustomFieldDef {
 
 class FactoryOrderScreen extends ConsumerStatefulWidget {
   final String pipelineId;
+  final bool storeItemsOnly;
 
-  const FactoryOrderScreen({super.key, required this.pipelineId});
+  const FactoryOrderScreen({
+    super.key,
+    required this.pipelineId,
+    this.storeItemsOnly = false,
+  });
 
   @override
   ConsumerState<FactoryOrderScreen> createState() => _FactoryOrderScreenState();
@@ -129,7 +134,6 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
   SalesPipeline? _pipeline;
   List<FactoryOrderItem> _items = [];
   List<Map<String, dynamic>> _catalogItems = [];
-  int _activeSubStep = 0; // 0 = Normal Factory Order, 1 = Store Items
   List<FactoryStoreItem> _storeItems = [];
   final Map<int, TextEditingController> _availQtyControllers = {};
   bool _isSavingStoreItems = false;
@@ -304,6 +308,7 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
   }
 
   Future<void> _saveOrder(FactoryOrderStatus status) async {
+    if (_isSaving || !GlobalClickGuard.canClick(cooldownMs: 800)) return;
     if (!_formKey.currentState!.validate()) return;
 
     final role = ref.read(currentProfileProvider)?.primaryRole;
@@ -1476,15 +1481,25 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
-        title: Text(isCompleted && !_isEditing
-            ? 'Factory Order (Completed)'
-            : 'Factory Order'),
+        title: Text(
+          widget.storeItemsOnly
+              ? 'Store Items (${_storeItems.length})'
+              : (isCompleted && !_isEditing
+                  ? 'Factory Order (Completed)'
+                  : 'Factory Order'),
+        ),
         leading: IconButton(
           icon: const Icon(Icons.close),
-          onPressed: () => context.pop(),
+          onPressed: () {
+            if (Navigator.of(context).canPop()) {
+              Navigator.of(context).pop();
+            } else {
+              context.pop();
+            }
+          },
         ),
         actions: [
-          if (isCompleted && !_isEditing) ...[
+          if (!widget.storeItemsOnly && isCompleted && !_isEditing) ...[
             TextButton.icon(
               onPressed: () => setState(() => _isEditing = true),
               icon: const Icon(Icons.edit, color: Colors.white, size: 16),
@@ -1496,7 +1511,7 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
               onPressed: () => _generateAndUploadPdf(_existingOrder!.id),
             ),
           ],
-          if (_isEditing && isCompleted)
+          if (!widget.storeItemsOnly && _isEditing && isCompleted)
             TextButton(
               onPressed: _isSaving
                   ? null
@@ -1603,79 +1618,15 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
             ),
             const SizedBox(height: 16),
 
-            // 2-Step Switcher inside Factory Order
-            Container(
-              padding: const EdgeInsets.all(4),
-              decoration: BoxDecoration(
-                color: AppColors.surface,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: AppColors.border),
+            if (widget.storeItemsOnly) ...[
+              _buildStoreItemsStep(
+                role == UserRole.factory ||
+                    role?.isAdminEquivalent == true ||
+                    (profile?.roles.any(
+                          (r) => r == UserRole.factory || r.isAdminEquivalent,
+                        ) ??
+                        false),
               ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: InkWell(
-                      onTap: () => setState(() => _activeSubStep = 0),
-                      borderRadius: BorderRadius.circular(9),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(vertical: 10),
-                        decoration: BoxDecoration(
-                          color: _activeSubStep == 0
-                              ? AppColors.primary
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(9),
-                        ),
-                        child: Text(
-                          '1. Factory Order',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontFamily: 'Inter',
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            color: _activeSubStep == 0
-                                ? Colors.white
-                                : AppColors.textSecondary,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: InkWell(
-                      onTap: () => setState(() => _activeSubStep = 1),
-                      borderRadius: BorderRadius.circular(9),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(vertical: 10),
-                        decoration: BoxDecoration(
-                          color: _activeSubStep == 1
-                              ? AppColors.primary
-                              : Colors.transparent,
-                          borderRadius: BorderRadius.circular(9),
-                        ),
-                        child: Text(
-                          '2. Store Items (${_storeItems.length})',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontFamily: 'Inter',
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            color: _activeSubStep == 1
-                                ? Colors.white
-                                : AppColors.textSecondary,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 20),
-
-            if (_activeSubStep == 1) ...[
-              _buildStoreItemsStep(role == UserRole.factory ||
-                  role?.isAdminEquivalent == true),
             ] else ...[
 
             // Expected completion date
@@ -2649,6 +2600,7 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
   }
 
   Future<void> _saveStoreItemsAndTransferToPo() async {
+    if (_isSavingStoreItems || !GlobalClickGuard.canClick(cooldownMs: 800)) return;
     if (!_validateStoreItems()) return;
 
     setState(() => _isSavingStoreItems = true);
@@ -2753,6 +2705,9 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
         templateConfig: templateConfig,
         generatedByName: ref.read(currentProfileProvider)?.fullName,
       );
+
+      GlobalClickGuard.setBusy(false);
+      if (mounted) setState(() => _isGeneratingStorePdf = false);
 
       if (mounted) {
         await Navigator.push(

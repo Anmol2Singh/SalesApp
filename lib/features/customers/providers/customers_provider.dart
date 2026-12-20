@@ -151,6 +151,35 @@ class CustomersNotifier extends StateNotifier<AsyncValue<List<Customer>>> {
 
       if (_searchQuery.isNotEmpty) {
         final q = _searchQuery.toLowerCase();
+
+        // Also match child/firm profiles so searching a profile surfaces its parent customer
+        final Set<String> matchedParentIds = {};
+        try {
+          var subQuery = _supabase
+              .from('customers')
+              .select('parent_customer_id, company_name, contact_person, phone, email, address')
+              .not('parent_customer_id', 'is', null)
+              .isFilter('deleted_at', null);
+          final subRes = await subQuery;
+          for (final raw in (subRes as List<dynamic>)) {
+            final map = raw as Map<String, dynamic>;
+            final pid = map['parent_customer_id']?.toString();
+            if (pid == null || pid.isEmpty) continue;
+            final name = (map['company_name']?.toString() ?? '').toLowerCase();
+            final contact = (map['contact_person']?.toString() ?? '').toLowerCase();
+            final phone = (map['phone']?.toString() ?? '').toLowerCase();
+            final email = (map['email']?.toString() ?? '').toLowerCase();
+            final addr = (map['address']?.toString() ?? '').toLowerCase();
+            if (name.contains(q) ||
+                contact.contains(q) ||
+                phone.contains(q) ||
+                email.contains(q) ||
+                addr.contains(q)) {
+              matchedParentIds.add(pid);
+            }
+          }
+        } catch (_) {}
+
         customers = customers.where((c) {
           final matchName = c.companyName.toLowerCase().contains(q) || (c.contactPerson?.toLowerCase().contains(q) ?? false);
           final matchPhone = c.phone?.toLowerCase().contains(q) ?? false;
@@ -158,7 +187,8 @@ class CustomersNotifier extends StateNotifier<AsyncValue<List<Customer>>> {
           final matchAddress = c.address?.toLowerCase().contains(q) ?? false;
           final matchSalesman = c.salesmanName?.toLowerCase().contains(q) ?? false;
           final matchProduct = c.pipelines?.any((p) => p.productName.toLowerCase().contains(q)) ?? false;
-          return matchName || matchPhone || matchEmail || matchAddress || matchSalesman || matchProduct;
+          final matchProfile = matchedParentIds.contains(c.id);
+          return matchName || matchPhone || matchEmail || matchAddress || matchSalesman || matchProduct || matchProfile;
         }).toList();
         
         _hasMore = false; // Disable pagination when searching globally

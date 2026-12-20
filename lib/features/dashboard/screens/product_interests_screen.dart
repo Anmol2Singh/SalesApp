@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/global_click_guard.dart';
 import '../providers/product_inquiries_provider.dart';
 
 export '../providers/product_inquiries_provider.dart' show ProductInterestItem;
@@ -82,6 +83,7 @@ class _ProductInterestsScreenState extends ConsumerState<ProductInterestsScreen>
   }
 
   Future<void> _acceptRequest(ProductInterestItem item) async {
+    if (_isCreatingDeal || !GlobalClickGuard.canClick(cooldownMs: 800)) return;
     setState(() => _isCreatingDeal = true);
     try {
       final res = await ref.read(productInquiriesServiceProvider).acceptAndCreateDeal(item);

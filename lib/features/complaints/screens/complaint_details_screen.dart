@@ -109,36 +109,43 @@ class _ComplaintDetailsScreenState extends ConsumerState<ComplaintDetailsScreen>
   void _showImagePreviewDialog(BuildContext context, String imageStr) {
     showDialog(
       context: context,
+      barrierColor: Colors.black.withValues(alpha: 0.92),
       builder: (ctx) => Dialog(
-        backgroundColor: Colors.black.withOpacity(0.85),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Align(
-              alignment: Alignment.topRight,
-              child: IconButton(
-                icon: const Icon(Icons.close, color: Colors.white, size: 28),
-                onPressed: () => Navigator.pop(ctx),
-              ),
-            ),
-            Container(
-              padding: const EdgeInsets.all(12),
-              constraints: const BoxConstraints(maxHeight: 400),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(12),
+        backgroundColor: Colors.transparent,
+        insetPadding: EdgeInsets.zero,
+        child: SizedBox.expand(
+          child: Stack(
+            children: [
+              Positioned.fill(
                 child: InteractiveViewer(
-                  child: imageStr.startsWith('http')
-                      ? _buildImage(imageStr, fit: BoxFit.contain)
-                      : Image.memory(
-                          base64Decode(imageStr.contains('base64,') ? imageStr.split('base64,').last : imageStr),
-                          fit: BoxFit.contain,
-                        ),
+                  panEnabled: true,
+                  minScale: 0.8,
+                  maxScale: 5.0,
+                  child: Center(
+                    child: imageStr.startsWith('http')
+                        ? _buildImage(imageStr, fit: BoxFit.contain)
+                        : Image.memory(
+                            base64Decode(imageStr.contains('base64,') ? imageStr.split('base64,').last : imageStr),
+                            fit: BoxFit.contain,
+                          ),
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(height: 12),
-          ],
+              Positioned(
+                top: 12,
+                right: 12,
+                child: SafeArea(
+                  child: CircleAvatar(
+                    backgroundColor: Colors.black.withValues(alpha: 0.6),
+                    child: IconButton(
+                      icon: const Icon(Icons.close_rounded, color: Colors.white, size: 24),
+                      onPressed: () => Navigator.pop(ctx),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

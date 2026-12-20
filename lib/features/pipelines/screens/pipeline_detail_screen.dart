@@ -14,6 +14,8 @@ import '../../../core/models/customer.dart';
 import '../../../core/models/product.dart';
 import '../../../core/models/quotation.dart';
 import '../../../core/models/boq.dart';
+import '../../../core/models/factory_order.dart';
+import '../../../core/models/purchase_order.dart';
 import '../../../core/widgets/step_tracker.dart';
 import '../../../core/widgets/pdf_preview_screen.dart';
 import '../../auth/providers/auth_provider.dart';
@@ -1196,10 +1198,17 @@ class _StepActionCard extends ConsumerWidget {
         hasData = pipeline.boq != null;
         break;
       case PipelineStep.factoryOrder:
-        hasData = pipeline.factoryOrder != null;
+        hasData = pipeline.factoryOrder != null &&
+            (pipeline.factoryOrder!.items.isNotEmpty ||
+                pipeline.factoryOrder!.status == FactoryOrderStatus.inProduction ||
+                pipeline.factoryOrder!.status == FactoryOrderStatus.completed ||
+                pipeline.factoryOrder!.hasPdf);
         break;
       case PipelineStep.purchaseOrder:
-        hasData = pipeline.purchaseOrder != null;
+        hasData = pipeline.purchaseOrder != null &&
+            (pipeline.purchaseOrder!.status == PurchaseOrderStatus.ordered ||
+                pipeline.purchaseOrder!.status == PurchaseOrderStatus.received ||
+                (pipeline.purchaseOrder!.pdfUrl?.isNotEmpty == true));
         break;
       default:
         hasData = false;

@@ -6,6 +6,7 @@ import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 import '../theme/app_theme.dart';
 import '../utils/file_folder_helper.dart';
+import 'zoomable_pdf_viewer.dart';
 
 class PdfPreviewScreen extends StatefulWidget {
   final Uint8List pdfBytes;
@@ -157,6 +158,8 @@ class _PdfPreviewScreenState extends State<PdfPreviewScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isDesktop = MediaQuery.of(context).size.width >= 768;
+
     return Scaffold(
       backgroundColor: AppColors.background,
       appBar: AppBar(
@@ -171,30 +174,61 @@ class _PdfPreviewScreenState extends State<PdfPreviewScreen> {
           icon: const Icon(Icons.arrow_back, color: Colors.white),
           onPressed: () => Navigator.pop(context),
         ),
+        actions: isDesktop
+            ? [
+                IconButton(
+                  tooltip: 'Download',
+                  onPressed: _isSaving ? null : _downloadFile,
+                  icon: _isSaving
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Icon(Icons.download_rounded, color: Colors.white),
+                ),
+                IconButton(
+                  tooltip: 'Print',
+                  onPressed: _printFile,
+                  icon: const Icon(Icons.print_rounded, color: Colors.white),
+                ),
+                IconButton(
+                  tooltip: 'Share',
+                  onPressed: _shareFile,
+                  icon: const Icon(Icons.share_rounded, color: Colors.white),
+                ),
+                const SizedBox(width: 8),
+              ]
+            : null,
       ),
       body: Column(
         children: [
           Expanded(
             child: Padding(
-              padding: const EdgeInsets.all(16.0),
+              padding: EdgeInsets.all(isDesktop ? 12.0 : 16.0),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(12),
-                child: PdfPreview(
-                  build: (format) => widget.pdfBytes,
-                  allowPrinting: false,
-                  allowSharing: false,
-                  canChangePageFormat: false,
-                  canChangeOrientation: false,
-                  canDebug: false,
-                  previewPageMargin: EdgeInsets.zero,
-                  padding: EdgeInsets.zero,
+                child: ZoomablePdfViewer(
+                  child: PdfPreview(
+                    build: (format) => widget.pdfBytes,
+                    allowPrinting: false,
+                    allowSharing: false,
+                    useActions: false,
+                    canChangePageFormat: false,
+                    canChangeOrientation: false,
+                    canDebug: false,
+                    previewPageMargin: EdgeInsets.zero,
+                    padding: EdgeInsets.zero,
+                  ),
                 ),
               ),
             ),
           ),
-          
-          // Action Buttons Bar
-          SafeArea(
+
+          // Action Buttons Bar (Mobile only; PC uses top AppBar actions)
+          if (!isDesktop)
+            SafeArea(
             top: false,
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),

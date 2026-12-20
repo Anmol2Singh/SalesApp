@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/global_click_guard.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/models/customer.dart';
 import '../../../core/models/inventory_item.dart';
@@ -1142,6 +1143,7 @@ class _SalesOrderFormScreenState extends ConsumerState<SalesOrderFormScreen> {
   double get _roundOffAmount => _grandTotal - _unroundedTotal;
 
   Future<void> _saveDraft() async {
+    if (_isSaving || !GlobalClickGuard.canClick(cooldownMs: 800)) return;
     if (!_formKey.currentState!.validate()) return;
     setState(() => _isSaving = true);
     try {
@@ -1179,6 +1181,7 @@ class _SalesOrderFormScreenState extends ConsumerState<SalesOrderFormScreen> {
   }
 
   Future<void> _saveConfirmedChanges() async {
+    if (_isSaving || !GlobalClickGuard.canClick(cooldownMs: 800)) return;
     if (!_formKey.currentState!.validate()) return;
 
     final lineItemsValid = _lineItems.every((item) {
@@ -1236,6 +1239,7 @@ class _SalesOrderFormScreenState extends ConsumerState<SalesOrderFormScreen> {
   }
 
   Future<void> _confirmSalesOrder() async {
+    if (_isSaving || !GlobalClickGuard.canClick(cooldownMs: 800)) return;
     if (!_formKey.currentState!.validate()) return;
 
     final lineItemsValid = _lineItems.every((item) {

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/global_click_guard.dart';
 import '../../../core/models/customer.dart';
 import '../models/daily_task_model.dart';
 import '../providers/daily_tasks_provider.dart';
@@ -105,6 +106,7 @@ class _TaskFormDialogState extends ConsumerState<TaskFormDialog> {
   }
 
   Future<void> _submit() async {
+    if (_isSubmitting || !GlobalClickGuard.canClick(cooldownMs: 800)) return;
     if (!_formKey.currentState!.validate()) return;
 
     if (_targetType == DailyTaskTargetType.factoryOffice) {

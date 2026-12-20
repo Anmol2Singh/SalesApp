@@ -12,7 +12,9 @@ import '../../../core/models/purchase_order.dart';
 import '../../../core/providers/supabase_provider.dart';
 import '../../../core/services/pdf_service.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/utils/global_click_guard.dart';
 import '../../../core/widgets/pdf_preview_screen.dart';
+import '../../../core/widgets/searchable_dropdown.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../pipelines/providers/pipelines_provider.dart';
 import '../../pipelines/widgets/work_progress_box.dart';
@@ -83,6 +85,8 @@ class _DeliveryChallanModalState extends ConsumerState<DeliveryChallanModal> {
   final _deliveryPersonController = TextEditingController();
   String? _selectedDeliveryPerson;
   List<String> _customDeliveryPersons = [];
+  List<String> _savedVehicles = [];
+  String? _defaultVehicle;
 
   final List<_ChallanItemRow> _items = [];
   final Map<int, TextEditingController> _remarkControllers = {};
@@ -111,6 +115,7 @@ class _DeliveryChallanModalState extends ConsumerState<DeliveryChallanModal> {
     _shippingCompanyController.addListener(_onFormFieldChanged);
     _deliveryPersonController.addListener(_onFormFieldChanged);
     _loadCustomDeliveryPersons();
+    _loadSavedVehicles();
     // Prefetch technicians immediately so they are cached before the user taps "Select person..."
     ref.read(availableTechniciansProvider.future).catchError((_) => <TechnicianInfo>[]);
   }
@@ -167,6 +172,338 @@ class _DeliveryChallanModalState extends ConsumerState<DeliveryChallanModal> {
         'updated_at': DateTime.now().toIso8601String(),
       });
     } catch (_) {}
+  }
+
+  Future<void> _loadSavedVehicles() async {
+    try {
+      final supabase = ref.read(supabaseClientProvider);
+      final res = await supabase
+          .from('qg_settings')
+          .select('value')
+          .eq('key', 'delivery_challan_vehicles')
+          .maybeSingle();
+      if (res != null && res['value'] is Map) {
+        final map = res['value'] as Map;
+        final list = map['vehicles'] is List
+            ? List<String>.from(map['vehicles'] as List)
+                .map((v) => v.trim())
+                .where((v) => v.isNotEmpty)
+                .toList()
+            : <String>[];
+        final defVal = map['default_vehicle']?.toString().trim();
+        final resolvedDefault = (defVal != null && list.contains(defVal))
+            ? defVal
+            : null;
+        if (mounted) {
+          setState(() {
+            _savedVehicles = list;
+            _defaultVehicle = resolvedDefault;
+            if (_vehicleNumberController.text.trim().isEmpty &&
+                resolvedDefault != null &&
+                widget.existingChallan == null) {
+              _vehicleNumberController.text = resolvedDefault;
+            }
+          });
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _saveVehiclesList(List<String> list, {String? defaultVehicle}) async {
+    final nextDefault = defaultVehicle != null
+        ? (list.contains(defaultVehicle) ? defaultVehicle : null)
+        : ((_defaultVehicle != null && list.contains(_defaultVehicle))
+            ? _defaultVehicle
+            : null);
+    setState(() {
+      _savedVehicles = list;
+      _defaultVehicle = nextDefault;
+    });
+    try {
+      final supabase = ref.read(supabaseClientProvider);
+      await supabase.from('qg_settings').upsert({
+        'key': 'delivery_challan_vehicles',
+        'value': {
+          'vehicles': list,
+          'default_vehicle': nextDefault,
+        },
+        'updated_at': DateTime.now().toIso8601String(),
+      });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Failed to save vehicle list: $e'),
+            backgroundColor: AppColors.error,
+          ),
+        );
+      }
+    }
+  }
+
+  void _openAddVehicleDialog() {
+    final newCtrl = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          Future<void> addVehicle() async {
+            final num = newCtrl.text.trim().toUpperCase();
+            if (num.isEmpty) return;
+            if (!_savedVehicles.contains(num)) {
+              final next = [..._savedVehicles, num];
+              await _saveVehiclesList(next);
+            }
+            newCtrl.clear();
+            if (mounted) {
+              setState(() => _vehicleNumberController.text = num);
+            }
+            if (ctx.mounted) setDialogState(() {});
+          }
+
+          Future<void> editVehicle(int index) async {
+            final oldVal = _savedVehicles[index];
+            final editCtrl = TextEditingController(text: oldVal);
+            final updated = await showDialog<String>(
+              context: ctx,
+              builder: (editCtx) => AlertDialog(
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14)),
+                title: const Text('Edit Vehicle Number',
+                    style:
+                        TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                content: TextField(
+                  controller: editCtrl,
+                  autofocus: true,
+                  textCapitalization: TextCapitalization.characters,
+                  decoration: InputDecoration(
+                    labelText: 'Vehicle Number',
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(8)),
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(editCtx),
+                    child: const Text('Cancel'),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(
+                        editCtx, editCtrl.text.trim().toUpperCase()),
+                    child: const Text('Save'),
+                  ),
+                ],
+              ),
+            );
+            editCtrl.dispose();
+            if (updated == null || updated.isEmpty || updated == oldVal) return;
+            final next = List<String>.from(_savedVehicles);
+            next[index] = updated;
+            final nextDefault =
+                _defaultVehicle == oldVal ? updated : _defaultVehicle;
+            await _saveVehiclesList(next, defaultVehicle: nextDefault);
+            if (_vehicleNumberController.text.trim() == oldVal && mounted) {
+              setState(() => _vehicleNumberController.text = updated);
+            }
+            if (ctx.mounted) setDialogState(() {});
+          }
+
+          Future<void> deleteVehicle(int index) async {
+            final val = _savedVehicles[index];
+            final next = List<String>.from(_savedVehicles)..removeAt(index);
+            final nextDefault = _defaultVehicle == val ? null : _defaultVehicle;
+            await _saveVehiclesList(next, defaultVehicle: nextDefault ?? '');
+            if (_vehicleNumberController.text.trim() == val && mounted) {
+              setState(() => _vehicleNumberController.text = nextDefault ?? '');
+            }
+            if (ctx.mounted) setDialogState(() {});
+          }
+
+          Future<void> toggleDefault(String val) async {
+            final nextDefault = _defaultVehicle == val ? '' : val;
+            await _saveVehiclesList(List<String>.from(_savedVehicles),
+                defaultVehicle: nextDefault);
+            if (ctx.mounted) setDialogState(() {});
+          }
+
+          return AlertDialog(
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            title: const Row(
+              children: [
+                Icon(Icons.local_shipping_outlined,
+                    size: 20, color: AppColors.primary),
+                SizedBox(width: 8),
+                Text('Manage Vehicle Numbers',
+                    style:
+                        TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+              ],
+            ),
+            content: SizedBox(
+              width: 420,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: newCtrl,
+                          autofocus: true,
+                          textCapitalization: TextCapitalization.characters,
+                          decoration: InputDecoration(
+                            hintText: 'e.g. MH 12 AB 1234',
+                            isDense: true,
+                            border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(8)),
+                          ),
+                          onSubmitted: (_) => addVehicle(),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton.icon(
+                        onPressed: addVehicle,
+                        icon: const Icon(Icons.add, size: 16),
+                        label: const Text('Add'),
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 12),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Tap a vehicle to select it. Use the star to mark a default vehicle.',
+                    style: TextStyle(fontSize: 11.5, color: Color(0xFF64748B)),
+                  ),
+                  const SizedBox(height: 8),
+                  if (_savedVehicles.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 20),
+                      child: Center(
+                        child: Text(
+                          'No saved vehicle numbers yet.',
+                          style: TextStyle(color: Color(0xFF94A3B8)),
+                        ),
+                      ),
+                    )
+                  else
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 260),
+                      child: ListView.separated(
+                        shrinkWrap: true,
+                        itemCount: _savedVehicles.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 6),
+                        itemBuilder: (_, idx) {
+                          final v = _savedVehicles[idx];
+                          final isDef = _defaultVehicle == v;
+                          final isSel =
+                              _vehicleNumberController.text.trim() == v;
+                          return Container(
+                            decoration: BoxDecoration(
+                              color: isSel
+                                  ? AppColors.primary.withValues(alpha: 0.08)
+                                  : const Color(0xFFF8FAFC),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: isSel
+                                    ? AppColors.primary
+                                    : const Color(0xFFE2E8F0),
+                              ),
+                            ),
+                            child: ListTile(
+                              dense: true,
+                              contentPadding: const EdgeInsets.only(
+                                  left: 12, right: 4),
+                              onTap: () {
+                                setState(
+                                    () => _vehicleNumberController.text = v);
+                                Navigator.pop(ctx);
+                              },
+                              title: Row(
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      v,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 13.5,
+                                      ),
+                                    ),
+                                  ),
+                                  if (isDef) ...[
+                                    const SizedBox(width: 6),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 6, vertical: 1),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFFEF3C7),
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: const Text(
+                                        'DEFAULT',
+                                        style: TextStyle(
+                                          fontSize: 9,
+                                          fontWeight: FontWeight.w800,
+                                          color: Color(0xFFB45309),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    tooltip: isDef
+                                        ? 'Remove Default'
+                                        : 'Set as Default',
+                                    iconSize: 18,
+                                    color: isDef
+                                        ? const Color(0xFFD97706)
+                                        : const Color(0xFF94A3B8),
+                                    onPressed: () => toggleDefault(v),
+                                    icon: Icon(isDef
+                                        ? Icons.star_rounded
+                                        : Icons.star_outline_rounded),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Edit',
+                                    iconSize: 17,
+                                    color: const Color(0xFF475569),
+                                    onPressed: () => editVehicle(idx),
+                                    icon: const Icon(Icons.edit_outlined),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Delete',
+                                    iconSize: 17,
+                                    color: AppColors.error,
+                                    onPressed: () => deleteVehicle(idx),
+                                    icon: const Icon(Icons.delete_outline),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Done'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
   }
 
   void _openManageDeliveryPersonsDialog() {
@@ -528,6 +865,7 @@ class _DeliveryChallanModalState extends ConsumerState<DeliveryChallanModal> {
     _initialized = true;
 
     _loadCustomDeliveryPersons();
+    _loadSavedVehicles();
 
     if (widget.existingChallan != null) {
       final ec = widget.existingChallan!;
@@ -594,6 +932,7 @@ class _DeliveryChallanModalState extends ConsumerState<DeliveryChallanModal> {
   }
 
   Future<void> _generateChallan(SalesPipeline pipeline) async {
+    if (_isGenerating || !GlobalClickGuard.canClick(cooldownMs: 800)) return;
     final vNum = _vehicleNumberController.text.trim();
     final ship = _shippingCompanyController.text.trim();
     final person = _deliveryPersonController.text.trim().isNotEmpty
@@ -1091,16 +1430,69 @@ class _DeliveryChallanModalState extends ConsumerState<DeliveryChallanModal> {
                                 ),
                                 Expanded(
                                   flex: 3,
-                                  child: TextField(
-                                    controller: _vehicleNumberController,
-                                    decoration: InputDecoration(
-                                      hintText: 'e.g. MH 12 AB 1234',
-                                      isDense: true,
-                                      filled: true,
-                                      fillColor: Colors.white,
-                                      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
-                                    ),
+                                  child: Builder(
+                                    builder: (context) {
+                                      final profile = ref.watch(currentProfileProvider);
+                                      final isAdminUser =
+                                          (profile?.primaryRole.isAdminEquivalent == true) ||
+                                              (profile?.roles.any((r) => r.isAdminEquivalent) ?? false);
+                                      final currentVal = _vehicleNumberController.text.trim();
+                                      final options = <String>{
+                                        ..._savedVehicles,
+                                        if (currentVal.isNotEmpty) currentVal,
+                                      }.toList();
+                                      return Row(
+                                        children: [
+                                          Expanded(
+                                            child: SearchableDropdown<String>(
+                                              label: 'Vehicle Number',
+                                              hint: options.isEmpty
+                                                  ? 'No vehicles added'
+                                                  : 'Select vehicle...',
+                                              value: currentVal.isNotEmpty &&
+                                                      options.contains(currentVal)
+                                                  ? currentVal
+                                                  : null,
+                                              items: options,
+                                              itemLabel: (v) => v,
+                                              isClearable: true,
+                                              decoration: InputDecoration(
+                                                hintText: 'Select vehicle...',
+                                                isDense: true,
+                                                filled: true,
+                                                fillColor: Colors.white,
+                                                contentPadding: const EdgeInsets.symmetric(
+                                                    horizontal: 10, vertical: 8),
+                                                border: OutlineInputBorder(
+                                                  borderRadius: BorderRadius.circular(8),
+                                                ),
+                                              ),
+                                              onChanged: (val) {
+                                                setState(() {
+                                                  _vehicleNumberController.text = val ?? '';
+                                                });
+                                              },
+                                            ),
+                                          ),
+                                          if (isAdminUser) ...[
+                                            const SizedBox(width: 6),
+                                            IconButton.outlined(
+                                              tooltip: 'Add Vehicle Number (Admin)',
+                                              onPressed: _openAddVehicleDialog,
+                                              icon: const Icon(Icons.add, size: 18),
+                                              style: IconButton.styleFrom(
+                                                visualDensity: VisualDensity.compact,
+                                                backgroundColor: Colors.white,
+                                                side: BorderSide(color: Colors.grey.shade400),
+                                                shape: RoundedRectangleBorder(
+                                                  borderRadius: BorderRadius.circular(8),
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                      );
+                                    },
                                   ),
                                 ),
                               ],

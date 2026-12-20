@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:printing/printing.dart';
+import '../../../../core/widgets/zoomable_pdf_viewer.dart';
 import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 
@@ -173,6 +174,8 @@ class _QuotationPreviewScreenState extends ConsumerState<QuotationPreviewScreen>
 
   @override
   Widget build(BuildContext context) {
+    final isDesktop = MediaQuery.of(context).size.width >= 768;
+
     return Scaffold(
       appBar: AppBar(
         leading: IconButton(
@@ -196,6 +199,18 @@ class _QuotationPreviewScreenState extends ConsumerState<QuotationPreviewScreen>
         backgroundColor: AppColors.navBarColor,
         foregroundColor: Colors.white,
         actions: [
+          if (isDesktop)
+            IconButton(
+              icon: const Icon(Icons.print_rounded),
+              tooltip: 'Print',
+              onPressed: () async {
+                final bytes = await _generatePdf();
+                await Printing.layoutPdf(
+                  onLayout: (_) async => bytes,
+                  name: _currentQuotation.safePdfFileName,
+                );
+              },
+            ),
           IconButton(
             icon: _isSaving
                 ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
@@ -281,18 +296,26 @@ class _QuotationPreviewScreenState extends ConsumerState<QuotationPreviewScreen>
             ),
           ),
           Expanded(
-            child: PdfPreview(
-              build: (format) => _generatePdf(),
-              canChangeOrientation: false,
-              canChangePageFormat: false,
-              canDebug: false,
-              pdfFileName: _currentQuotation.safePdfFileName,
-              actions: [
-                PdfPreviewAction(
-                  icon: const Icon(Icons.download, color: Colors.white),
-                  onPressed: (context, build, pageFormat) async => _saveToDevice(),
-                ),
-              ],
+            child: ZoomablePdfViewer(
+              child: PdfPreview(
+                build: (format) => _generatePdf(),
+                useActions: !isDesktop,
+                allowPrinting: !isDesktop,
+                allowSharing: !isDesktop,
+                canChangeOrientation: false,
+                canChangePageFormat: false,
+                canDebug: false,
+                pdfFileName: _currentQuotation.safePdfFileName,
+                actions: isDesktop
+                    ? const []
+                    : [
+                        PdfPreviewAction(
+                          icon: const Icon(Icons.download, color: Colors.white),
+                          onPressed: (context, build, pageFormat) async =>
+                              _saveToDevice(),
+                        ),
+                      ],
+              ),
             ),
           ),
         ],

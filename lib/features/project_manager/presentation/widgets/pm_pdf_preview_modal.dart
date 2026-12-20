@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:pdf/pdf.dart';
 import 'package:printing/printing.dart';
+import '../../../../core/widgets/zoomable_pdf_viewer.dart';
 import '../../data/services/pm_pdf_service.dart';
 
 class PmPdfPreviewModal extends StatelessWidget {
@@ -19,6 +20,7 @@ class PmPdfPreviewModal extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final title = '${companyName.replaceAll(' ', '_')}_Directory.pdf';
+    final isDesktop = MediaQuery.of(context).size.width >= 768;
 
     return Dialog(
       backgroundColor: Colors.white,
@@ -44,29 +46,67 @@ class PmPdfPreviewModal extends StatelessWidget {
                     ),
                   ],
                 ),
-                IconButton(
-                  icon: const Icon(LucideIcons.x, size: 18, color: Color(0xFF64748B)),
-                  onPressed: () => Navigator.of(context).pop(),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (isDesktop) ...[
+                      IconButton(
+                        tooltip: 'Print',
+                        icon: const Icon(Icons.print_rounded, size: 20, color: Color(0xFF334155)),
+                        onPressed: () async {
+                          final bytes = await PmPdfService.generateDirectoryPdf(
+                            records: records,
+                            companyName: companyName,
+                            isPurchase: isPurchase,
+                          );
+                          await Printing.layoutPdf(
+                            onLayout: (_) async => bytes,
+                            name: title,
+                          );
+                        },
+                      ),
+                      IconButton(
+                        tooltip: 'Download / Share',
+                        icon: const Icon(Icons.download_rounded, size: 20, color: Color(0xFF334155)),
+                        onPressed: () async {
+                          final bytes = await PmPdfService.generateDirectoryPdf(
+                            records: records,
+                            companyName: companyName,
+                            isPurchase: isPurchase,
+                          );
+                          await Printing.sharePdf(bytes: bytes, filename: title);
+                        },
+                      ),
+                      const SizedBox(width: 4),
+                    ],
+                    IconButton(
+                      icon: const Icon(LucideIcons.x, size: 18, color: Color(0xFF64748B)),
+                      onPressed: () => Navigator.of(context).pop(),
+                    ),
+                  ],
                 ),
               ],
             ),
             const SizedBox(height: 12),
-            // PDF Preview Viewer with Print, Share, Download actions
+            // PDF Preview Viewer with zoom support
             Expanded(
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(12),
-                child: PdfPreview(
-                  build: (format) => PmPdfService.generateDirectoryPdf(
-                    records: records,
-                    companyName: companyName,
-                    isPurchase: isPurchase,
+                child: ZoomablePdfViewer(
+                  child: PdfPreview(
+                    build: (format) => PmPdfService.generateDirectoryPdf(
+                      records: records,
+                      companyName: companyName,
+                      isPurchase: isPurchase,
+                    ),
+                    initialPageFormat: PdfPageFormat.a4.landscape,
+                    useActions: !isDesktop,
+                    allowPrinting: !isDesktop,
+                    allowSharing: !isDesktop,
+                    canChangeOrientation: false,
+                    canChangePageFormat: false,
+                    pdfFileName: title,
                   ),
-                  initialPageFormat: PdfPageFormat.a4.landscape,
-                  allowPrinting: true,
-                  allowSharing: true,
-                  canChangeOrientation: false,
-                  canChangePageFormat: false,
-                  pdfFileName: title,
                 ),
               ),
             ),

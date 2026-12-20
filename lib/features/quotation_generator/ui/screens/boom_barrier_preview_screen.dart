@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:printing/printing.dart';
+import '../../../../core/widgets/zoomable_pdf_viewer.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../../core/theme/app_theme.dart';
@@ -176,6 +177,8 @@ class _BoomBarrierPreviewScreenState extends State<BoomBarrierPreviewScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final isDesktop = MediaQuery.of(context).size.width >= 768;
+
     return Scaffold(
       appBar: AppBar(
         leading: IconButton(
@@ -199,6 +202,18 @@ class _BoomBarrierPreviewScreenState extends State<BoomBarrierPreviewScreen> {
         backgroundColor: AppColors.navBarColor,
         foregroundColor: Colors.white,
         actions: [
+          if (isDesktop)
+            IconButton(
+              icon: const Icon(Icons.print_rounded),
+              tooltip: 'Print',
+              onPressed: () async {
+                final bytes = await _generatePdf();
+                await Printing.layoutPdf(
+                  onLayout: (_) async => bytes,
+                  name: _safePdfFileName,
+                );
+              },
+            ),
           IconButton(
             icon: _isSaving
                 ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
@@ -286,18 +301,26 @@ class _BoomBarrierPreviewScreenState extends State<BoomBarrierPreviewScreen> {
             ),
           ),
           Expanded(
-            child: PdfPreview(
-              build: (format) => _generatePdf(),
-              canChangeOrientation: false,
-              canChangePageFormat: false,
-              canDebug: false,
-              pdfFileName: _safePdfFileName,
-              actions: [
-                PdfPreviewAction(
-                  icon: const Icon(Icons.download, color: Colors.white),
-                  onPressed: (context, build, pageFormat) async => _saveToDevice(),
-                ),
-              ],
+            child: ZoomablePdfViewer(
+              child: PdfPreview(
+                build: (format) => _generatePdf(),
+                useActions: !isDesktop,
+                allowPrinting: !isDesktop,
+                allowSharing: !isDesktop,
+                canChangeOrientation: false,
+                canChangePageFormat: false,
+                canDebug: false,
+                pdfFileName: _safePdfFileName,
+                actions: isDesktop
+                    ? const []
+                    : [
+                        PdfPreviewAction(
+                          icon: const Icon(Icons.download, color: Colors.white),
+                          onPressed: (context, build, pageFormat) async =>
+                              _saveToDevice(),
+                        ),
+                      ],
+              ),
             ),
           ),
         ],
