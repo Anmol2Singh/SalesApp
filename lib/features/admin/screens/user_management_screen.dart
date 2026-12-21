@@ -2,8 +2,10 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../core/router/app_router.dart';
 import '../../../core/models/profile.dart';
 import '../../../core/models/user_role.dart';
 import '../../../core/providers/supabase_provider.dart';
@@ -1371,23 +1373,44 @@ class _UserTile extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              OutlinedButton.icon(
-                onPressed: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => UserRolesEditorScreen(user: user),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => UserRolesEditorScreen(user: user),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.manage_accounts, size: 16),
+                    label: const Text('Manage Roles',
+                        style: TextStyle(fontFamily: 'Inter', fontSize: 12)),
+                    style: OutlinedButton.styleFrom(
+                      padding:
+                          const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      minimumSize: const Size(0, 32),
                     ),
-                  );
-                },
-                icon: const Icon(Icons.manage_accounts, size: 16),
-                label: const Text('Manage Roles',
-                    style: TextStyle(fontFamily: 'Inter', fontSize: 12)),
-                style: OutlinedButton.styleFrom(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  minimumSize: const Size(0, 32),
-                ),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      context.push('${AppRoutes.accessControl}?userId=${user.id}');
+                    },
+                    icon: const Icon(Icons.admin_panel_settings_outlined, size: 16),
+                    label: const Text('Access',
+                        style: TextStyle(fontFamily: 'Inter', fontSize: 12)),
+                    style: OutlinedButton.styleFrom(
+                      padding:
+                          const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      minimumSize: const Size(0, 32),
+                      foregroundColor: const Color(0xFF4338CA),
+                      side: const BorderSide(color: Color(0xFFC7D2FE)),
+                    ),
+                  ),
+                ],
               ),
               Container(
                 padding:

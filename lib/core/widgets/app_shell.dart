@@ -9,6 +9,8 @@ import 'package:flutter/services.dart';
 import '../theme/app_theme.dart';
 import '../models/user_role.dart';
 import '../auth/role_access.dart';
+import '../auth/permission_registry.dart';
+import '../auth/user_permissions_provider.dart';
 import '../../features/auth/providers/auth_provider.dart';
 import '../../features/notifications/providers/notifications_provider.dart';
 import '../router/app_router.dart';
@@ -304,7 +306,8 @@ class _AppShellState extends ConsumerState<AppShell> {
                   profile.primaryRole != UserRole.customer &&
                   !widget.currentRoute.startsWith('/inventory') &&
                   widget.currentRoute != AppRoutes.inventory &&
-                  !widget.currentRoute.startsWith('/crm');
+                  !widget.currentRoute.startsWith('/crm') &&
+                  !widget.currentRoute.startsWith(AppRoutes.accessControl);
 
               if (isWide && profile.primaryRole != UserRole.customer) {
                 return Row(
@@ -345,7 +348,8 @@ class _AppShellState extends ConsumerState<AppShell> {
                   profile.primaryRole != UserRole.customer &&
                   !widget.currentRoute.startsWith('/inventory') &&
                   widget.currentRoute != AppRoutes.inventory &&
-                  !widget.currentRoute.startsWith('/crm')
+                  !widget.currentRoute.startsWith('/crm') &&
+                  !widget.currentRoute.startsWith(AppRoutes.accessControl)
               ? _buildNavBar(context, profile.roles, unreadCount, false)
               : null,
         ),
@@ -364,6 +368,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     final Color logoIconBg = Colors.white.withValues(alpha: 0.12);
     const Color logoIcon = Colors.white;
 
+    final perms = ref.watch(currentUserPermissionsProvider);
     final hasAdmin = roles.any((r) => r.isAdminEquivalent);
     final isManager = roles.any((r) => r == UserRole.manager);
     final hasAdminOrManager =
@@ -372,24 +377,25 @@ class _AppShellState extends ConsumerState<AppShell> {
     final hasSales =
         roles.any((r) => r == UserRole.sales || r == UserRole.salesHead);
     final hasSalesHead = roles.any((r) => r == UserRole.salesHead);
-    final hasCrm = RoleAccess.canAccessCrm(roles);
-    final hasComplaints = RoleAccess.canAccessComplaints(roles);
-    final hasInstallations = RoleAccess.canAccessInstallation(roles);
+    final hasCrm = perms.can(PermissionKeys.crmView);
+    final hasComplaints = perms.can(PermissionKeys.complaintsView);
+    final hasInstallations = perms.can(PermissionKeys.installationsView);
     final isTechnician = roles.any((r) => r == UserRole.technician);
     final bool isPureTechnician = isTechnician &&
         !hasAdminOrManager &&
         !hasSalesHead &&
         !RoleAccess.isServiceHead(roles) &&
         !roles.contains(UserRole.complaints);
-    final isBoq = RoleAccess.canAccessBoq(roles);
+    final isBoq = perms.can(PermissionKeys.boqView);
     final isFactory = roles.any((r) => r == UserRole.factory);
     final isPurchase = roles.any((r) => r == UserRole.purchase);
     final hasAccounts = roles.any((r) => r == UserRole.accounts);
 
-    final canAccessProductInterests = hasAdminOrManager || hasSalesHead;
-    final canAccessPdfList = RoleAccess.canAccessPdfList(roles);
-    final canAccessSearchPdf = RoleAccess.canSearchPdf(roles);
-    final canAccessPdfLibrary = RoleAccess.canAccessPdfLibrary(roles);
+    final canAccessProductInterests =
+        perms.can(PermissionKeys.dashboardViewProductInterests);
+    final canAccessPdfList = perms.can(PermissionKeys.pdfList);
+    final canAccessSearchPdf = perms.can(PermissionKeys.pdfSearch);
+    final canAccessPdfLibrary = canAccessPdfList || canAccessSearchPdf;
 
     // Expansion status & active flags
     final isCrmActive = widget.currentRoute.startsWith('/crm');

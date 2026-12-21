@@ -38,6 +38,7 @@ import '../../features/pdf_search/screens/search_pdf_screen.dart';
 import '../../features/dashboard/screens/sales_dashboard_screen.dart';
 import '../../features/dashboard/screens/unified_dashboard_screen.dart';
 import '../../features/admin/screens/admin_panel_screen.dart';
+import '../../features/admin/screens/access_control_screen.dart';
 import '../../features/admin/screens/product_catalog_screen.dart';
 import '../../features/admin/screens/inventory_screen.dart';
 import '../../features/admin/screens/pdf_template_screen.dart';
@@ -129,6 +130,7 @@ class AppRoutes {
   static const String purchaseQueue = '/purchase/queue';
   static const String notifications = '/notifications';
   static const String userManagement = '/admin/users';
+  static const String accessControl = '/admin/access-control';
   static const String productCatalog = '/admin/products';
   static const String pdfTemplates = '/admin/pdf-templates';
   static const String addOldCustomer = '/admin/add-old-customer';
@@ -564,6 +566,13 @@ final routerProvider = Provider<GoRouter>((ref) {
             builder: (context, state) => const AdminPanelScreen(),
           ),
           GoRoute(
+            path: AppRoutes.accessControl,
+            parentNavigatorKey: rootNavigatorKey,
+            builder: (context, state) => AccessControlScreen(
+              initialUserId: state.uri.queryParameters['userId'],
+            ),
+          ),
+          GoRoute(
             path: AppRoutes.addOldCustomer,
             builder: (context, state) => const AddOldCustomerScreen(),
           ),
@@ -599,7 +608,7 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: AppRoutes.appReleases,
             builder: (context, state) =>
-                const AdminPanelScreen(initialIndex: 9),
+                const AdminPanelScreen(initialIndex: 10),
           ),
           GoRoute(
             path: AppRoutes.projectManager,

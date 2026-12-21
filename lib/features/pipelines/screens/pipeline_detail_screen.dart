@@ -22,6 +22,8 @@ import '../../auth/providers/auth_provider.dart';
 import '../providers/pipelines_provider.dart';
 import '../../../core/models/user_role.dart';
 import '../../../core/auth/role_access.dart';
+import '../../../core/auth/permission_registry.dart';
+import '../../../core/auth/user_permissions_provider.dart';
 import '../../../core/providers/supabase_provider.dart';
 import '../../../core/services/pdf_service.dart';
 import '../../../core/utils/financial_year_helper.dart';
@@ -88,11 +90,10 @@ class PipelineDetailScreen extends ConsumerWidget {
                     const Text('Unlock', style: TextStyle(color: Colors.white)),
               )
           ],
-          if ((profile?.primaryRole.isAdminEquivalent == true) ||
-              profile?.roles.any((r) => r.isAdminEquivalent) == true)
+          if (ref.watch(hasPermissionProvider(PermissionKeys.dealsDelete)))
             IconButton(
               icon: const Icon(Icons.delete_outline, color: Colors.white),
-              tooltip: 'Delete Deal (Admin Only)',
+              tooltip: 'Delete Deal',
               onPressed: () =>
                   _confirmDeleteDeal(context, ref, pipelineAsync.valueOrNull),
             ),
@@ -688,11 +689,14 @@ class _PipelineDetailContentState
       if (pipeline.quotation?.status == QuotationStatus.pendingApproval) ...[
         _ApprovalAlertBanner(
           pipeline: pipeline,
-          canApprove: RoleAccess.canApproveQuotationRecord(
-            profile,
-            pipeline.quotation,
-            pipelineCreatedBy: pipeline.createdBy,
-          ),
+          canApprove: ref.watch(
+                hasPermissionProvider(PermissionKeys.dealsQuotationApprove),
+              ) &&
+              RoleAccess.canApproveQuotationRecord(
+                profile,
+                pipeline.quotation,
+                pipelineCreatedBy: pipeline.createdBy,
+              ),
         ),
         const SizedBox(height: 16),
       ] else if (pipeline.quotation?.status == QuotationStatus.rejected) ...[
@@ -858,47 +862,54 @@ class _PipelineDetailContentState
             }(),
             stepsConfig: pipeline.stepsConfig,
             pdfUrls: {
-              if ((profile?.primaryRole.isAdminEquivalent == true) ||
-                  profile?.primaryRole == UserRole.sales ||
-                  profile?.primaryRole == UserRole.salesHead) ...{
-                PipelineStep.quotation: (pipeline.quotation != null &&
-                        ((profile?.roles.any((r) => r.canApproveQuotations) ??
-                                false) ||
-                            pipeline.quotation?.status ==
-                                QuotationStatus.confirmed))
-                    ? 'available'
-                    : null,
-                PipelineStep.salesOrder:
-                    pipeline.salesOrder != null ? 'available' : null,
-                PipelineStep.boq: pipeline.boq != null ? 'available' : null,
-                PipelineStep.factoryOrder:
-                    pipeline.factoryOrder != null ? 'available' : null,
-                PipelineStep.purchaseOrder:
-                    pipeline.purchaseOrder != null ? 'available' : null,
-              } else ...{
-                if ((profile?.primaryRole == UserRole.boq ||
-                        (profile?.roles.contains(UserRole.boq) ?? false) ||
-                        (profile?.roles.contains(UserRole.serviceHead) ??
-                            false)) &&
-                    pipeline.boq != null)
-                  PipelineStep.boq: 'available',
-                if ((profile?.primaryRole == UserRole.boq ||
-                        (profile?.roles.contains(UserRole.boq) ?? false) ||
-                        (profile?.roles.contains(UserRole.serviceHead) ??
-                            false)) &&
-                    pipeline.salesOrder != null)
-                  PipelineStep.salesOrder: 'available',
-                if (profile?.primaryRole == UserRole.factory &&
-                    pipeline.factoryOrder != null)
-                  PipelineStep.factoryOrder: 'available',
-                if (profile?.primaryRole == UserRole.purchase &&
-                    pipeline.purchaseOrder != null)
-                  PipelineStep.purchaseOrder: 'available',
-              }
+              if (ref.watch(
+                          hasPermissionProvider(PermissionKeys.dealsStepQuotation)) &&
+                      pipeline.quotation != null &&
+                      (ref.watch(hasPermissionProvider(
+                              PermissionKeys.dealsQuotationApprove)) ||
+                          pipeline.quotation?.status ==
+                              QuotationStatus.confirmed))
+                PipelineStep.quotation: 'available',
+              if (ref.watch(hasPermissionProvider(
+                          PermissionKeys.dealsStepSalesOrder)) &&
+                      pipeline.salesOrder != null)
+                PipelineStep.salesOrder: 'available',
+              if (ref.watch(
+                          hasPermissionProvider(PermissionKeys.dealsStepBoq)) &&
+                      pipeline.boq != null)
+                PipelineStep.boq: 'available',
+              if (ref.watch(hasPermissionProvider(
+                          PermissionKeys.dealsStepFactoryOrder)) &&
+                      pipeline.factoryOrder != null)
+                PipelineStep.factoryOrder: 'available',
+              if (ref.watch(hasPermissionProvider(
+                          PermissionKeys.dealsStepPurchaseOrder)) &&
+                      pipeline.purchaseOrder != null)
+                PipelineStep.purchaseOrder: 'available',
             },
             onStepTap: (step) async {
+              final perms = ref.read(currentUserPermissionsProvider);
+              final stepPermMap = {
+                PipelineStep.quotation: PermissionKeys.dealsStepQuotation,
+                PipelineStep.salesOrder: PermissionKeys.dealsStepSalesOrder,
+                PipelineStep.boq: PermissionKeys.dealsStepBoq,
+                PipelineStep.factoryOrder: PermissionKeys.dealsStepFactoryOrder,
+                PipelineStep.purchaseOrder:
+                    PermissionKeys.dealsStepPurchaseOrder,
+              };
+              final reqKey = stepPermMap[step];
+              if (reqKey != null && !perms.can(reqKey)) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text(
+                        'You do not have access to this step. Contact an Admin.'),
+                    backgroundColor: AppColors.error,
+                  ),
+                );
+                return;
+              }
               final canApproveQuotes =
-                  profile?.roles.any((r) => r.canApproveQuotations) ?? false;
+                  perms.can(PermissionKeys.dealsQuotationApprove);
               if (step == PipelineStep.quotation &&
                   !canApproveQuotes &&
                   pipeline.quotation?.status != QuotationStatus.confirmed) {
