@@ -1,6 +1,7 @@
 // lib/features/factory_order/screens/factory_queue_screen.dart
 
 import 'package:flutter/material.dart';
+import 'package:salesapp/core/widgets/data_refresh_button.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -49,7 +50,7 @@ class FactoryQueueScreen extends ConsumerWidget {
       backgroundColor: AppColors.background,
       body: RefreshIndicator(
         color: AppColors.primary,
-        onRefresh: () async => ref.invalidate(factoryQueueProvider),
+        onRefresh: () => refreshWithFeedback(context, () => ref.refresh(factoryQueueProvider.future)),
         child: CustomScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
@@ -210,10 +211,10 @@ class FactoryQueueScreen extends ConsumerWidget {
               ),
               actions: [
                 const SyncStatusIndicator(),
-                IconButton(
+                DataRefreshButton(
                   icon: const Icon(Icons.refresh, color: Colors.white),
                   tooltip: 'Refresh',
-                  onPressed: () => ref.invalidate(factoryQueueProvider),
+                  onPressed: () => ref.refresh(factoryQueueProvider.future),
                 ),
                 IconButton(
                   icon: const Icon(Icons.logout, color: Colors.white),

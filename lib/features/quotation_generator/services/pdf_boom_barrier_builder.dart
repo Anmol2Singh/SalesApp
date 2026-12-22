@@ -461,15 +461,7 @@ class PdfBoomBarrierBuilder {
           .toString()
           .trim();
       final desc = rawDesc.isNotEmpty ? rawDesc : 'Supplementary Item';
-      final qty = (item['qty'] is num)
-          ? (item['qty'] as num).toInt()
-          : (int.tryParse(item['qty']?.toString() ?? '') ?? (item['quantity'] is num ? (item['quantity'] as num).toInt() : (int.tryParse(item['quantity']?.toString() ?? '') ?? 1)));
-      final rate = (item['rate'] is num)
-          ? (item['rate'] as num).toDouble()
-          : (double.tryParse(item['rate']?.toString() ?? '') ?? (item['unit_price'] is num ? (item['unit_price'] as num).toDouble() : (double.tryParse(item['unit_price']?.toString() ?? '') ?? 0.0)));
-      final total = (item['amount'] is num)
-          ? (item['amount'] as num).toDouble()
-          : (double.tryParse(item['amount']?.toString() ?? '') ?? (item['total'] is num ? (item['total'] as num).toDouble() : (double.tryParse(item['total']?.toString() ?? '') ?? (qty * rate))));
+      final (:qty, :rate, :total) = BoomBarrierMath.supplementaryCharge(item);
       final rawType = (item['type'] ?? '').toString().trim();
       final typeLower = rawType.toLowerCase();
 

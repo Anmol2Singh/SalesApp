@@ -1,6 +1,7 @@
 // lib/features/reports/screens/customer_report_screen.dart
 
 import 'package:flutter/material.dart';
+import 'package:salesapp/core/widgets/data_refresh_button.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -127,10 +128,10 @@ class _CustomerReportScreenState extends ConsumerState<CustomerReportScreen> {
         ),
         actions: [
           if (_selectedCustomer != null)
-            IconButton(
+            DataRefreshButton(
               icon: const Icon(Icons.refresh),
               tooltip: 'Refresh Report Data',
-              onPressed: () => ref.invalidate(customer360DataProvider(_selectedCustomer)),
+              onPressed: () => ref.refresh(customer360DataProvider(_selectedCustomer).future),
             ),
         ],
       ),

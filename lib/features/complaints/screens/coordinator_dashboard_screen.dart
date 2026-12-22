@@ -1,6 +1,7 @@
 // lib/features/complaints/screens/coordinator_dashboard_screen.dart
 
 import 'package:flutter/material.dart';
+import 'package:salesapp/core/widgets/data_refresh_button.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -128,11 +129,10 @@ class _CoordinatorDashboardScreenState
               tooltip: 'Settings',
               onPressed: () => context.push('/complaints/error-codes'),
             ),
-            IconButton(
+            DataRefreshButton(
               icon: const Icon(Icons.refresh, color: Colors.white, size: 20),
               tooltip: 'Refresh',
-              onPressed: () =>
-                  ref.read(complaintsProvider.notifier).load(refresh: true),
+              onPressed: () => ref.read(complaintsProvider.notifier).load(refresh: true, throwOnError: true),
             ),
             const SizedBox(width: 4),
           ],
@@ -355,11 +355,10 @@ class _CoordinatorDashboardScreenState
                 tooltip: 'Settings',
                 onPressed: () => context.push('/complaints/error-codes'),
               ),
-              IconButton(
+              DataRefreshButton(
                 icon: const Icon(Icons.refresh, color: Colors.white, size: 20),
                 tooltip: 'Refresh',
-                onPressed: () =>
-                    ref.read(complaintsProvider.notifier).load(refresh: true),
+                onPressed: () => ref.read(complaintsProvider.notifier).load(refresh: true, throwOnError: true),
               ),
               IconButton(
                 icon: const Icon(Icons.logout, color: Colors.white, size: 20),

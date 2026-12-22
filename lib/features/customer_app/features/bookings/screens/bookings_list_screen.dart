@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:salesapp/core/widgets/data_refresh_button.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -80,10 +81,10 @@ class BookingsListScreen extends ConsumerWidget {
         elevation: 0,
         automaticallyImplyLeading: false,
         actions: [
-          IconButton(
+          DataRefreshButton(
             icon: const Icon(Icons.refresh, color: Colors.white, size: 22),
             tooltip: 'Refresh Complaints',
-            onPressed: () => ref.invalidate(serviceRequestsProvider),
+            onPressed: () => ref.refresh(serviceRequestsProvider.future),
           ),
           const SizedBox(width: 8),
         ],
@@ -101,9 +102,7 @@ class BookingsListScreen extends ConsumerWidget {
       ),
       body: RefreshIndicator(
         color: AppColors.accent,
-        onRefresh: () async {
-          ref.invalidate(serviceRequestsProvider);
-        },
+        onRefresh: () => refreshWithFeedback(context, () => ref.refresh(serviceRequestsProvider.future)),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20.0),
           child: requestsAsync.when(

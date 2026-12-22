@@ -1,6 +1,7 @@
 // lib/features/customer_app/screens/customer_dashboard_screen.dart
 
 import 'package:flutter/material.dart';
+import 'package:salesapp/core/widgets/data_refresh_button.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/theme/app_theme.dart';
@@ -94,10 +95,12 @@ class CustomerDashboardScreen extends ConsumerWidget {
         ],
       ),
       body: RefreshIndicator(
-        onRefresh: () async {
-          ref.invalidate(customerPurchasedProductsProvider);
-          ref.invalidate(productLaunchesProvider);
-        },
+        onRefresh: () => refreshWithFeedback(context, () async {
+          await Future.wait<Object?>([
+            ref.refresh(customerPurchasedProductsProvider.future),
+            ref.refresh(productLaunchesProvider.future),
+          ]);
+        }),
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [

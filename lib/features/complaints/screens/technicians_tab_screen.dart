@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter/material.dart';
+import 'package:salesapp/core/widgets/data_refresh_button.dart';
 import '../../admin/screens/user_management_screen.dart' show usersListProvider;
 import '../../reports/screens/user_activity_report_screen.dart' show allUsersProvider;
 import 'package:flutter/services.dart';
@@ -636,9 +637,8 @@ class _TechniciansTabScreenState extends ConsumerState<TechniciansTabScreen> {
             )
           : null,
       body: RefreshIndicator(
-        onRefresh: () async {
-          ref.invalidate(availableTechniciansProvider);
-        },
+        onRefresh: () => refreshWithFeedback(context,
+            () => ref.refresh(availableTechniciansProvider.future)),
         child: SingleChildScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.all(16),

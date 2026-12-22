@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:salesapp/core/widgets/data_refresh_button.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:intl/intl.dart';
@@ -348,9 +349,9 @@ class _ProductInterestsScreenState extends ConsumerState<ProductInterestsScreen>
         ),
         title: const Text('All Product Interests'),
         actions: [
-          IconButton(
+          DataRefreshButton(
             icon: const Icon(Icons.refresh),
-            onPressed: () => ref.invalidate(productInquiriesProvider),
+            onPressed: () => ref.refresh(productInquiriesProvider.future),
           ),
         ],
       ),

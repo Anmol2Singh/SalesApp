@@ -1,5 +1,6 @@
 // lib/features/quotation_generator/services/qg_drafts_service.dart
 
+import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:hive/hive.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -21,108 +22,111 @@ class QgDraftsService {
     return _box!;
   }
 
-  /// Saves a draft directly over database (quotations.product_specs) and locally.
-  static Future<void> saveDraft(QgProposalDraft draft, {SupabaseClient? client}) async {
+  /// Returns true for a confirmed cloud save, false for a local-only save.
+  /// A failed read must never be treated as empty product specifications.
+  static Future<bool> saveDraft(QgProposalDraft draft,
+      {SupabaseClient? client}) async {
     draft.draftUpdatedAt = DateTime.now();
-
-    // 1. Save over database
-    try {
-      final supabase = client ?? _supabase;
-      Map<String, dynamic> existingSpecs = {};
-
-      try {
-        final row = await supabase
-            .from('quotations')
-            .select('product_specs')
-            .eq('id', draft.quotationId)
-            .maybeSingle();
-
-        if (row != null && row['product_specs'] is Map) {
-          existingSpecs = Map<String, dynamic>.from(row['product_specs'] as Map);
-        }
-      } catch (e) {
-        debugPrint('QgDraftsService.saveDraft DB read error: $e');
-      }
-
-      existingSpecs['qg_proposal_draft'] = draft.toJson();
-      if (draft.hasTank) {
-        existingSpecs['tank_spec'] = {
-          'material': draft.tankMaterial,
-          'capacity': draft.tankCapacityLitres,
-          'shell_thickness': draft.tankShellThickness,
-          'dish_thickness': draft.tankDishThickness,
-          'insulation': draft.tankInsulation,
-          'is_pressurized': draft.isTankPressurized,
-          'specs_table': draft.tankSpecs,
-        };
-      }
-
-      await supabase
-          .from('quotations')
-          .update({'product_specs': existingSpecs})
-          .eq('id', draft.quotationId);
-
-      debugPrint('QgDraftsService: Saved draft to database for quotation ${draft.quotationId}');
-    } catch (e) {
-      debugPrint('QgDraftsService.saveDraft DB update error: $e');
-    }
-
-    // 2. Also keep local fallback
-    try {
-      final box = await _getBox();
-      final key = 'qg_draft_${draft.quotationId}';
-      await box.put(key, draft.toJson());
-    } catch (e) {
-      debugPrint('QgDraftsService.saveDraft local box error: $e');
-    }
-  }
-
-  /// Loads an existing draft from database first, falling back to local storage.
-  static Future<QgProposalDraft?> loadDraft(String quotationId, {SupabaseClient? client}) async {
-    // 1. Fetch from database first
+    final snapshot =
+        jsonDecode(jsonEncode(draft.toJson())) as Map<String, dynamic>;
+    var synced = false;
     try {
       final supabase = client ?? _supabase;
       final row = await supabase
           .from('quotations')
+          .select('product_specs, updated_at')
+          .eq('id', draft.quotationId)
+          .single();
+      final version = row['updated_at'] as String;
+      final specs = Map<String, dynamic>.from(row['product_specs'] as Map);
+      specs['qg_proposal_draft'] = snapshot;
+      if (snapshot['hasTank'] == true) {
+        specs['tank_spec'] = {
+          if (specs['tank_spec'] != null)
+            ...Map<String, dynamic>.from(specs['tank_spec'] as Map),
+          'material': snapshot['tankMaterial'],
+          'capacity': snapshot['tankCapacityLitres'],
+          'shell_thickness': snapshot['tankShellThickness'],
+          'dish_thickness': snapshot['tankDishThickness'],
+          'insulation': snapshot['tankInsulation'],
+          'is_pressurized': snapshot['isTankPressurized'],
+          'specs_table': snapshot['tankSpecs'],
+        };
+      }
+
+      // An intervening edit invalidates this read/merge. Do not overwrite it.
+      await supabase
+          .from('quotations')
+          .update({'product_specs': specs})
+          .eq('id', draft.quotationId)
+          .eq('updated_at', version)
+          .select('id')
+          .single();
+      synced = true;
+    } catch (e) {
+      debugPrint('Proposal cloud save failed: $e');
+    }
+
+    try {
+      final box = await _getBox();
+      await box.put('qg_draft_${draft.quotationId}', snapshot);
+    } catch (e) {
+      if (!synced) rethrow;
+      debugPrint('Proposal local save failed: $e');
+    }
+    return synced;
+  }
+
+  /// Keep a newer offline edit available even if an older cloud copy exists.
+  static Future<QgProposalDraft?> loadDraft(
+    String quotationId, {
+    SupabaseClient? client,
+    VoidCallback? onLocalDraft,
+  }) async {
+    QgProposalDraft? remote;
+    try {
+      final row = await (client ?? _supabase)
+          .from('quotations')
           .select('product_specs')
           .eq('id', quotationId)
           .maybeSingle();
+      final specs = row?['product_specs'];
+      if (specs is Map && specs['qg_proposal_draft'] is Map) {
+        remote = QgProposalDraft.fromJson(
+          Map<String, dynamic>.from(specs['qg_proposal_draft'] as Map),
+        );
+      }
+    } catch (e) {
+      debugPrint('Proposal cloud load failed: $e');
+    }
 
-      if (row != null && row['product_specs'] is Map) {
-        final specs = Map<String, dynamic>.from(row['product_specs'] as Map);
-        if (specs['qg_proposal_draft'] is Map) {
-          debugPrint('QgDraftsService: Loaded draft from database for quotation $quotationId');
-          return QgProposalDraft.fromJson(Map<String, dynamic>.from(specs['qg_proposal_draft'] as Map));
+    try {
+      final box = await _getBox();
+      final data = box.get('qg_draft_$quotationId');
+      if (data is Map) {
+        final local = QgProposalDraft.fromJson(Map<String, dynamic>.from(data));
+        if (remote == null ||
+            local.draftUpdatedAt.isAfter(remote.draftUpdatedAt)) {
+          onLocalDraft?.call();
+          return local;
         }
       }
     } catch (e) {
-      debugPrint('QgDraftsService.loadDraft DB error: $e');
+      debugPrint('Proposal local load failed: $e');
     }
-
-    // 2. Fallback to local box
-    try {
-      final box = await _getBox();
-      final key = 'qg_draft_$quotationId';
-      final data = box.get(key);
-      if (data == null) return null;
-      if (data is Map) {
-        return QgProposalDraft.fromJson(Map<String, dynamic>.from(data));
-      }
-      return null;
-    } catch (e) {
-      debugPrint('QgDraftsService.loadDraft local error: $e');
-      return null;
-    }
+    return remote;
   }
 
   /// Checks whether a draft exists for the given quotation.
-  static Future<bool> hasDraft(String quotationId, {SupabaseClient? client}) async {
+  static Future<bool> hasDraft(String quotationId,
+      {SupabaseClient? client}) async {
     final d = await loadDraft(quotationId, client: client);
     return d != null;
   }
 
   /// Deletes draft from database and local storage.
-  static Future<void> deleteDraft(String quotationId, {SupabaseClient? client}) async {
+  static Future<void> deleteDraft(String quotationId,
+      {SupabaseClient? client}) async {
     try {
       final supabase = client ?? _supabase;
       final row = await supabase
@@ -136,10 +140,10 @@ class QgDraftsService {
         specs.remove('qg_proposal_draft');
         await supabase
             .from('quotations')
-            .update({'product_specs': specs})
-            .eq('id', quotationId);
+            .update({'product_specs': specs}).eq('id', quotationId);
       }
-      debugPrint('QgDraftsService: Deleted database draft for quotation $quotationId');
+      debugPrint(
+          'QgDraftsService: Deleted database draft for quotation $quotationId');
     } catch (e) {
       debugPrint('QgDraftsService.deleteDraft DB error: $e');
     }

@@ -1,4 +1,5 @@
 import '../data/models/lead_model.dart';
+import 'package:salesapp/core/widgets/data_refresh_button.dart';
 import '../../../core/models/crm_date_filter.dart';
 import '../../../core/widgets/crm_date_filter_bar.dart';
 // lib/features/crm/screens/crm_customers_list_screen.dart
@@ -73,13 +74,10 @@ class _CrmCustomersListScreenState extends ConsumerState<CrmCustomersListScreen>
               }
             },
           ),
-          IconButton(
+          DataRefreshButton(
             icon: const Icon(Icons.refresh),
             tooltip: 'Refresh',
-            onPressed: () {
-              ref.read(crmWonCustomersProvider.notifier).load(refresh: true);
-              ref.read(prospectsProvider.notifier).load(refresh: true);
-            },
+            onPressed: () => _reloadPage(ref),
           ),
         ],
       ),
@@ -136,10 +134,7 @@ class _CrmCustomersListScreenState extends ConsumerState<CrmCustomersListScreen>
           ),
           Expanded(
             child: RefreshIndicator(
-              onRefresh: () async {
-                ref.read(crmWonCustomersProvider.notifier).load(refresh: true);
-                ref.read(prospectsProvider.notifier).load(refresh: true);
-              },
+              onRefresh: () => refreshWithFeedback(context, () => _reloadPage(ref)),
               child: leadsAsync.when(
                 data: (leads) {
                   final prospects = prospectsAsync.value ?? [];
@@ -309,4 +304,11 @@ loading: () => const Center(child: CircularProgressIndicator()),
       ),
     );
   }
+}
+
+Future<void> _reloadPage(WidgetRef ref) async {
+  await Future.wait<void>([
+    reloadState(ref, crmWonCustomersProvider, ref.read(crmWonCustomersProvider.notifier).load(refresh: true)),
+    reloadState(ref, prospectsProvider, ref.read(prospectsProvider.notifier).load(refresh: true)),
+  ]);
 }

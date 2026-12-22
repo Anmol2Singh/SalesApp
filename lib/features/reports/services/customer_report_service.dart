@@ -6,7 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
-import 'package:excel/excel.dart';
+import '../../../core/services/excel_report.dart';
 import '../../../core/models/customer.dart';
 
 /// Represents a single recorded action or milestone handled by a staff member.
@@ -925,148 +925,70 @@ class CustomerReportService {
     final staffContributions = data.staffContributions;
     final dealProgress = data.dealProgressList;
 
-    final excel = Excel.createExcel();
-    
-    // 1. Summary Sheet
-    final summarySheet = excel['Summary'];
-    summarySheet.appendRow([TextCellValue('Customer 360-Degree Report')]);
-    summarySheet.appendRow([TextCellValue('Generated On: ${DateFormat('dd MMM yyyy').format(DateTime.now())}')]);
-    summarySheet.appendRow([TextCellValue('')]);
-    summarySheet.appendRow([TextCellValue('Customer Name'), TextCellValue(customer.companyName)]);
-    summarySheet.appendRow([TextCellValue('Contact Person'), TextCellValue(customer.contactPerson ?? 'N/A')]);
-    summarySheet.appendRow([TextCellValue('Phone'), TextCellValue(customer.phone ?? 'N/A')]);
-    summarySheet.appendRow([TextCellValue('Email'), TextCellValue(customer.email ?? 'N/A')]);
-    summarySheet.appendRow([TextCellValue('Address'), TextCellValue(customer.address ?? 'N/A')]);
-    summarySheet.appendRow([TextCellValue('')]);
-    summarySheet.appendRow([TextCellValue('Staff Members Included'), TextCellValue(staffContributions.length.toString())]);
-    summarySheet.appendRow([TextCellValue('Total Quoted Value (INR)'), TextCellValue(formatIndianCurrency(data.totalQuotedValue))]);
-    summarySheet.appendRow([TextCellValue('Total Approved Value (INR)'), TextCellValue(formatIndianCurrency(data.totalApprovedValue))]);
-    summarySheet.appendRow([TextCellValue('Total Deals / Pipelines'), TextCellValue(pipelines.length.toString())]);
-    summarySheet.appendRow([TextCellValue('Total Installations'), TextCellValue(installations.length.toString())]);
-    summarySheet.appendRow([TextCellValue('Total Daily Tasks'), TextCellValue(tasks.length.toString())]);
-    summarySheet.appendRow([TextCellValue('Total Service Visits'), TextCellValue(serviceVisits.length.toString())]);
-    summarySheet.appendRow([TextCellValue('Total Complaints'), TextCellValue(complaints.length.toString())]);
+    DateTime? localDate(Object? raw) => DateTime.tryParse(raw?.toString() ?? '')?.toLocal();
 
-    // 2. Staff Contributions Sheet ("Who Did What")
-    final staffSheet = excel['Staff Contributions'];
-    staffSheet.appendRow([
-      TextCellValue('Staff Name'),
-      TextCellValue('Role'),
-      TextCellValue('Action Type'),
-      TextCellValue('Title'),
-      TextCellValue('Description'),
-      TextCellValue('Timestamp'),
+    return ExcelReport.encode([
+      ReportSheet('Summary', [
+        'Customer 360 Report',
+        'Generated on ${_shortDateFormat.format(DateTime.now())}',
+      ], [
+        ['Customer Name', customer.companyName],
+        ['Contact Person', customer.contactPerson ?? 'N/A'],
+        ['Phone', customer.phone ?? 'N/A'],
+        ['Email', customer.email ?? 'N/A'],
+        ['Address', customer.address ?? 'N/A'],
+        ['Staff Members Included', staffContributions.length],
+        ['Total Quoted Value (INR)', data.totalQuotedValue],
+        ['Total Approved Value (INR)', data.totalApprovedValue],
+        ['Total Deals / Pipelines', pipelines.length],
+        ['Total Installations', installations.length],
+        ['Total Daily Tasks', tasks.length],
+        ['Total Service Visits', serviceVisits.length],
+        ['Total Complaints', complaints.length],
+      ], moneyRows: {6, 7}, widths: {0: 34, 1: 48}),
+      ReportSheet('Staff Contributions', [
+        'Staff Name', 'Role', 'Action Type', 'Title', 'Description', 'Timestamp',
+      ], [
+        for (final s in staffContributions)
+          for (final a in s.activities)
+            [s.name, s.role, a.actionType.toUpperCase(), a.title, a.description, a.timestamp],
+      ]),
+      ReportSheet('Deal Progress', [
+        'Deal ID', 'Product', 'Current Stage', 'Progress %', 'Status', 'Quotation No',
+        'Quotation Value (INR)', 'Approved By', 'Approval Date', 'Created At',
+      ], [
+        for (final dp in dealProgress)
+          [
+            (dp.dealId?.isNotEmpty ?? false) ? dp.dealId : _shortId(dp.pipelineId),
+            dp.productName, dp.stageDisplayName, dp.progressPercent / 100,
+            dp.status.name.toUpperCase(), dp.quotationNumber ?? '-', dp.quotationAmount,
+            dp.approverName ?? '-', dp.approvalDate, localDate(dp.createdAt),
+          ],
+      ], percentColumns: {3}, moneyColumns: {6}, dateColumns: {8}),
+      ReportSheet('Installations', [
+        'Ticket #', 'Product', 'Technician', 'Status', 'Priority', 'Notes', 'Created At',
+      ], [
+        for (final inst in installations)
+          [
+            inst['ticket_number']?.toString() ?? _shortId(inst['id']),
+            inst['product_name'] ?? inst['title'] ?? '-',
+            inst['technician_name'] ?? 'Unassigned', (inst['status'] ?? '-').toString().toUpperCase(),
+            inst['priority'] ?? '-', inst['notes'] ?? inst['description'] ?? '-', localDate(inst['created_at']),
+          ],
+      ]),
+      ReportSheet('Tasks', ['Task', 'Staff Member', 'Completed At'], [
+        for (final t in tasks)
+          [t['task_description'] ?? '-', t['user_name'] ?? '-', localDate(t['completed_at'])],
+      ]),
+      ReportSheet('Service Visits', ['ID', 'Status', 'Technician', 'Notes', 'Scheduled For'], [
+        for (final v in serviceVisits)
+          [_shortId(v['id']), v['status'] ?? '-', v['technician_name'] ?? '-', v['notes'] ?? '-', localDate(v['scheduled_date'])],
+      ]),
+      ReportSheet('Complaints', ['Ticket', 'Status', 'Priority', 'Type', 'Description', 'Created At'], [
+        for (final c in complaints)
+          [c['ticket_number']?.toString() ?? _shortId(c['id']), c['status'] ?? '-', c['priority'] ?? '-', c['complaint_type'] ?? '-', c['description'] ?? '-', localDate(c['created_at'])],
+      ]),
     ]);
-    for (final s in staffContributions) {
-      for (final a in s.activities) {
-        staffSheet.appendRow([
-          TextCellValue(s.name),
-          TextCellValue(s.role),
-          TextCellValue(a.actionType.toUpperCase()),
-          TextCellValue(a.title),
-          TextCellValue(cleanPdfText(a.description)),
-          TextCellValue(a.timestamp != null ? _dateFormat.format(a.timestamp!) : '-'),
-        ]);
-      }
-    }
-
-    // 3. Deal Progress Sheet
-    final dpSheet = excel['Deal Progress'];
-    dpSheet.appendRow([
-      TextCellValue('Deal ID'),
-      TextCellValue('Product'),
-      TextCellValue('Current Stage'),
-      TextCellValue('Progress %'),
-      TextCellValue('Status'),
-      TextCellValue('Quotation No'),
-      TextCellValue('Quotation Value (INR)'),
-      TextCellValue('Approved By'),
-      TextCellValue('Approval Date'),
-      TextCellValue('Created At'),
-    ]);
-    for (final dp in dealProgress) {
-      final dealIdCell = (dp.dealId != null && dp.dealId!.isNotEmpty)
-          ? dp.dealId!
-          : _shortId(dp.pipelineId);
-      dpSheet.appendRow([
-        TextCellValue(dealIdCell),
-        TextCellValue(dp.productName),
-        TextCellValue(dp.stageDisplayName),
-        TextCellValue('${dp.progressPercent}%'),
-        TextCellValue(dp.status.name.toUpperCase()),
-        TextCellValue(dp.quotationNumber ?? '-'),
-        TextCellValue(dp.quotationAmount != null ? formatIndianCurrency(dp.quotationAmount) : '-'),
-        TextCellValue(dp.approverName ?? '-'),
-        TextCellValue(dp.approvalDate != null ? _shortDateFormat.format(dp.approvalDate!) : '-'),
-        TextCellValue(_formatDate(dp.createdAt)),
-      ]);
-    }
-
-    // 4. Installations Sheet
-    final instSheet = excel['Installations'];
-    instSheet.appendRow([
-      TextCellValue('Ticket #'),
-      TextCellValue('Product'),
-      TextCellValue('Technician'),
-      TextCellValue('Status'),
-      TextCellValue('Priority'),
-      TextCellValue('Notes'),
-      TextCellValue('Created At'),
-    ]);
-    for (final inst in installations) {
-      instSheet.appendRow([
-        TextCellValue(inst['ticket_number'] ?? _shortId(inst['id'])),
-        TextCellValue(inst['product_name'] ?? inst['title'] ?? '-'),
-        TextCellValue(inst['technician_name'] ?? 'Unassigned'),
-        TextCellValue((inst['status'] ?? '-').toString().toUpperCase()),
-        TextCellValue(inst['priority'] ?? '-'),
-        TextCellValue(inst['notes'] ?? inst['description'] ?? '-'),
-        TextCellValue(_formatDate(inst['created_at'])),
-      ]);
-    }
-
-    // 5. Tasks Sheet
-    final tSheet = excel['Tasks'];
-    tSheet.appendRow([TextCellValue('Task'), TextCellValue('Staff Member'), TextCellValue('Completed At')]);
-    for (final t in tasks) {
-      tSheet.appendRow([
-        TextCellValue(t['task_description'] ?? '-'),
-        TextCellValue(t['user_name'] ?? '-'),
-        TextCellValue(_formatDate(t['completed_at'])),
-      ]);
-    }
-
-    // 6. Service Visits Sheet
-    final svSheet = excel['Service Visits'];
-    svSheet.appendRow([TextCellValue('ID'), TextCellValue('Status'), TextCellValue('Technician'), TextCellValue('Notes'), TextCellValue('Scheduled For')]);
-    for (final v in serviceVisits) {
-      svSheet.appendRow([
-        TextCellValue(_shortId(v['id'])),
-        TextCellValue(v['status'] ?? '-'),
-        TextCellValue(v['technician_name'] ?? '-'),
-        TextCellValue(v['notes'] ?? '-'),
-        TextCellValue(_formatDate(v['scheduled_date'])),
-      ]);
-    }
-
-    // 7. Complaints Sheet
-    final cSheet = excel['Complaints'];
-    cSheet.appendRow([TextCellValue('Ticket'), TextCellValue('Status'), TextCellValue('Priority'), TextCellValue('Type'), TextCellValue('Description'), TextCellValue('Created At')]);
-    for (final c in complaints) {
-      cSheet.appendRow([
-        TextCellValue(c['ticket_number'] ?? _shortId(c['id'])),
-        TextCellValue(c['status'] ?? '-'),
-        TextCellValue(c['priority'] ?? '-'),
-        TextCellValue(c['complaint_type'] ?? '-'),
-        TextCellValue(c['description'] ?? '-'),
-        TextCellValue(_formatDate(c['created_at'])),
-      ]);
-    }
-
-    final bytes = excel.save();
-    if (bytes == null) throw Exception('Failed to generate Excel file');
-
-    return bytes;
   }
 
   static pw.Widget _buildStatBox(String title, String value, PdfColor color) {

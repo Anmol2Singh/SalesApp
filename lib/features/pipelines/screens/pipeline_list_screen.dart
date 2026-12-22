@@ -1,6 +1,7 @@
 // lib/features/pipelines/screens/pipeline_list_screen.dart
 
 import 'package:flutter/material.dart';
+import 'package:salesapp/core/widgets/data_refresh_button.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/theme/app_theme.dart';
@@ -182,13 +183,10 @@ class _PipelineListScreenState extends ConsumerState<PipelineListScreen> {
             },
           ),
           if (canViewAll)
-            IconButton(
+            DataRefreshButton(
               icon: const Icon(Icons.refresh),
               tooltip: 'Refresh',
-              onPressed: () {
-                ref.invalidate(dealCountsProvider);
-                ref.read(pipelinesNotifierProvider.notifier).refresh();
-              },
+              onPressed: () => _reloadPage(ref),
             ),
           PopupMenuButton<String>(
             icon: const Icon(Icons.more_vert),
@@ -255,10 +253,7 @@ class _PipelineListScreenState extends ConsumerState<PipelineListScreen> {
       ),
       body: RefreshIndicator(
         color: AppColors.primary,
-        onRefresh: () async {
-          ref.invalidate(dealCountsProvider);
-          await ref.read(pipelinesNotifierProvider.notifier).refresh();
-        },
+        onRefresh: () => refreshWithFeedback(context, () => _reloadPage(ref)),
         child: CustomScrollView(
           key: const PageStorageKey('pipeline_custom_scroll_view'),
           controller: _scrollController,
@@ -527,11 +522,12 @@ class _PipelineListScreenState extends ConsumerState<PipelineListScreen> {
                     : (_selectedTabIndex == 1
                         ? (counts?.active ?? 0)
                         : (counts?.completed ?? 0));
-                if (_searchQuery.isEmpty &&
-                    _quickFilter == 'all' &&
-                    _selectedStep.isEmpty &&
-                    _selectedStatus.isEmpty &&
-                    pipelines.length < expectedCount &&
+                final needsMore = _searchQuery.isNotEmpty ||
+                    _quickFilter != 'all' ||
+                    (_selectedStep.isEmpty &&
+                        _selectedStatus.isEmpty &&
+                        pipelines.length < expectedCount);
+                if (needsMore &&
                     notifier.hasMore &&
                     !notifier.isLoading) {
                   WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1044,4 +1040,11 @@ class _FilterSheetState extends State<_FilterSheet> {
       ),
     );
   }
+}
+
+Future<void> _reloadPage(WidgetRef ref) async {
+  await Future.wait<void>([
+    reloadState(ref, pipelinesNotifierProvider, ref.read(pipelinesNotifierProvider.notifier).refresh()),
+    ref.refresh(dealCountsProvider.future),
+  ]);
 }

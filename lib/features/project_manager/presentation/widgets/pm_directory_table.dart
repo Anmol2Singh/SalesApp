@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart' show setEquals;
+import 'pm_directory_columns.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
@@ -11,15 +13,21 @@ import 'pm_card.dart';
 class PmDirectoryTable extends StatefulWidget {
   final List<dynamic> records;
   final bool isPurchase;
+  final String companyName;
   final Function(List<String> ids)? onBulkDelete;
-  final VoidCallback? onRefresh;
+  final String sortField;
+  final bool sortAscending;
+  final ValueChanged<String> onSort;
 
   const PmDirectoryTable({
     super.key,
     required this.records,
     required this.isPurchase,
+    this.companyName = '',
     this.onBulkDelete,
-    this.onRefresh,
+    required this.sortField,
+    required this.sortAscending,
+    required this.onSort,
   });
 
   @override
@@ -27,747 +35,459 @@ class PmDirectoryTable extends StatefulWidget {
 }
 
 class _PmDirectoryTableState extends State<PmDirectoryTable> {
-  static const String _columnsPrefsKey = 'pm_directory_visible_columns_v2';
+  static const _blue = Color(0xFF005CE6);
+  final _horizontal = ScrollController();
   final Set<String> _selectedIds = {};
-  String _sortField = 'id_no';
-  bool _sortAsc = false;
   final _currencyFormat = NumberFormat('#,##,##0', 'en_IN');
   final _dateFormat = DateFormat('dd-MM-yyyy');
+  late Set<PmTableColumn> _visible;
+  bool _mobileTable = false;
+  int _revision = 0;
 
-  final Set<String> _visibleColumns = {
-    'type',
-    'party_name',
-    'mobile',
-    'address',
-    'order_value',
-    'extra_work',
-    'payment_recd',
-    'balance',
-    'reminder_date',
-  };
+  String get _mode => widget.isPurchase ? 'purchase' : 'sales';
+  String get _prefsKey => 'pm_directory_visible_columns_v3_$_mode';
 
   @override
   void initState() {
     super.initState();
-    _loadSavedColumns();
+    _loadColumns();
   }
 
-  Future<void> _loadSavedColumns() async {
+  @override
+  void dispose() {
+    _horizontal.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(covariant PmDirectoryTable oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.isPurchase != widget.isPurchase) {
+      _selectedIds.clear();
+      _loadColumns();
+    } else if (_selectedIds.isNotEmpty && oldWidget.records != widget.records) {
+      // A subsequent bulk action must never include hidden search results.
+      _selectedIds.retainAll(widget.records.map((r) => r.id as String));
+    }
+  }
+
+  Future<void> _loadColumns() async {
+    final revision = ++_revision;
+    _visible = PmTableColumn.defaults(widget.isPurchase);
     try {
       final prefs = await SharedPreferences.getInstance();
-      final key =
-          '${_columnsPrefsKey}_${widget.isPurchase ? "purchase" : "sales"}';
-      final saved = prefs.getStringList(key);
-      if (saved != null && saved.isNotEmpty) {
-        if (mounted) {
-          setState(() {
-            _visibleColumns.clear();
-            _visibleColumns.addAll(saved);
-          });
-        }
+      if (!mounted || revision != _revision) return;
+      final current = prefs.getStringList(_prefsKey);
+      final saved = current ??
+          prefs.getStringList('pm_directory_visible_columns_v2_$_mode');
+      if (saved == null || saved.isEmpty) return;
+      final selection = PmTableColumn.available(widget.isPurchase)
+          .where((c) => saved.contains(c.key))
+          .toSet();
+      // Earlier versions always displayed these four columns.
+      if (current == null) {
+        selection.addAll(const {
+          PmTableColumn.selection,
+          PmTableColumn.id,
+          PmTableColumn.name,
+          PmTableColumn.action
+        });
       }
-    } catch (_) {}
+      if (PmTableColumn.valid(selection) && !setEquals(selection, _visible)) {
+        setState(() => _visible = selection);
+      }
+    } catch (_) {
+      // Keep the defaults when storage is unavailable.
+    }
   }
 
-  Future<void> _saveSavedColumns() async {
+  Future<void> _chooseColumns() async {
+    final key = _prefsKey;
+    final chosen = await showDialog<Set<PmTableColumn>>(
+      context: context,
+      builder: (_) => PmDirectoryColumnsDialog(
+          purchase: widget.isPurchase, visible: _visible),
+    );
+    if (!mounted || chosen == null || key != _prefsKey) return;
+    if (setEquals(chosen, _visible) && _mobileTable) return;
+    final changed = !setEquals(chosen, _visible);
+    setState(() {
+      _mobileTable = true;
+      _visible = chosen;
+      if (!chosen.contains(PmTableColumn.selection)) _selectedIds.clear();
+    });
+    if (!changed) return;
+    final revision = ++_revision;
     try {
       final prefs = await SharedPreferences.getInstance();
-      final key =
-          '${_columnsPrefsKey}_${widget.isPurchase ? "purchase" : "sales"}';
-      await prefs.setStringList(key, _visibleColumns.toList());
-    } catch (_) {}
+      if (mounted && revision != _revision) return;
+      if (!await prefs.setStringList(key, chosen.map((c) => c.key).toList())) {
+        throw StateError('Storage unavailable');
+      }
+    } catch (_) {
+      if (mounted && revision == _revision) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text(
+                'Columns changed for this view. Could not save preferences.')));
+      }
+    }
   }
 
-  void _toggleSelect(String id) {
-    setState(() {
-      if (_selectedIds.contains(id)) {
-        _selectedIds.remove(id);
-      } else {
-        _selectedIds.add(id);
-      }
-    });
-  }
-
-  void _toggleSelectAll() {
-    setState(() {
-      if (_selectedIds.length == widget.records.length) {
-        _selectedIds.clear();
-      } else {
-        _selectedIds.clear();
-        for (final r in widget.records) {
-          _selectedIds.add(r.id);
-        }
-      }
-    });
-  }
-
-  void _setSort(String field) {
-    setState(() {
-      if (_sortField == field) {
-        _sortAsc = !_sortAsc;
-      } else {
-        _sortField = field;
-        _sortAsc = true;
-      }
-    });
-  }
-
-  List<dynamic> get _sortedRecords {
-    final list = List<dynamic>.from(widget.records);
-    list.sort((a, b) {
-      int cmp = 0;
-      if (_sortField == 'id_no') {
-        cmp = a.idNo.compareTo(b.idNo);
-      } else if (_sortField == 'site_name') {
-        cmp = a.siteName.toLowerCase().compareTo(b.siteName.toLowerCase());
-      } else if (_sortField == 'order_value') {
-        cmp = a.orderValue.compareTo(b.orderValue);
-      } else if (_sortField == 'balance') {
-        cmp = a.balance.compareTo(b.balance);
-      }
-      return _sortAsc ? cmp : -cmp;
-    });
-    return list;
+  Widget _toolbar(bool compact) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      child: Wrap(
+        alignment: WrapAlignment.end,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 4,
+        children: [
+          if (_selectedIds.isNotEmpty) ...[
+            Text('${_selectedIds.length} selected',
+                style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.bold,
+                    color: context.pm.destructive)),
+            PmButton(
+              variant: PmButtonVariant.destructive,
+              size: PmButtonSize.sm,
+              onPressed: () {
+                widget.onBulkDelete?.call(_selectedIds.toList());
+                setState(_selectedIds.clear);
+              },
+              child: const Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(LucideIcons.trash2, size: 14),
+                SizedBox(width: 6),
+                Text('Delete Selected'),
+              ]),
+            ),
+          ],
+          if (compact)
+            TextButton.icon(
+              onPressed: () => setState(() {
+                _mobileTable = !_mobileTable;
+                _selectedIds.clear();
+              }),
+              icon: Icon(
+                  _mobileTable
+                      ? Icons.view_agenda_outlined
+                      : Icons.table_chart_outlined,
+                  size: 16),
+              label: Text(_mobileTable ? 'Cards' : 'Table'),
+            ),
+          OutlinedButton.icon(
+            onPressed: _chooseColumns,
+            icon: const Icon(LucideIcons.slidersHorizontal, size: 15),
+            label: const Text('Columns'),
+            style: OutlinedButton.styleFrom(
+              backgroundColor: Colors.white,
+              foregroundColor: const Color(0xFF475569),
+              side: const BorderSide(color: Color(0xFFCBD5E1)),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8)),
+              textStyle:
+                  const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              minimumSize: const Size(0, 34),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final pm = context.pm;
-    final sorted = _sortedRecords;
+    return LayoutBuilder(builder: (context, constraints) {
+      final compact = constraints.maxWidth <= 800;
+      final cards = compact && !_mobileTable;
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        PmCard(
+          padding: EdgeInsets.zero,
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            _toolbar(compact),
+            if (widget.records.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 52, horizontal: 16),
+                child: Center(
+                    child: Column(children: [
+                  Icon(LucideIcons.inbox, size: 42, color: Color(0xFF94A3B8)),
+                  SizedBox(height: 10),
+                  Text('No records match your criteria.'),
+                ])),
+              )
+            else if (!cards)
+              LayoutBuilder(builder: (_, box) => _table(box.maxWidth)),
+          ]),
+        ),
+        if (cards && widget.records.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          _buildMobileCards(context.pm, widget.records),
+        ],
+      ]);
+    });
+  }
 
-    if (sorted.isEmpty) {
-      return PmCard(
-        padding: const EdgeInsets.symmetric(vertical: 60, horizontal: 20),
-        child: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(LucideIcons.inbox,
-                  size: 48, color: pm.mutedForeground.withOpacity(0.5)),
-              const SizedBox(height: 12),
-              Text(
-                'No records match your criteria.',
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
-                  color: pm.mutedForeground,
+  Widget _table(double viewport) {
+    final fields = PmTableColumn.values.where(_visible.contains).toList();
+    final scale =
+        math.max(1.0, MediaQuery.textScalerOf(context).scale(12) / 12);
+    final minWidth =
+        fields.fold<double>(0, (total, c) => total + c.width * scale);
+    final extra = math.max(0.0, viewport - minWidth) / fields.length;
+    final overflow = minWidth > viewport;
+    return ScrollConfiguration(
+      behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+      child: RawScrollbar(
+        key: const ValueKey('directory-horizontal-bar'),
+        controller: _horizontal,
+        scrollbarOrientation: ScrollbarOrientation.top,
+        thumbVisibility: overflow,
+        trackVisibility: overflow,
+        thumbColor: const Color(0xFF8498B5),
+        trackColor: const Color(0xFFEBF0F7),
+        trackBorderColor: Colors.transparent,
+        radius: const Radius.circular(8),
+        thickness: 11,
+        mainAxisMargin: 10,
+        crossAxisMargin: 2,
+        interactive: true,
+        child: SingleChildScrollView(
+          controller: _horizontal,
+          scrollDirection: Axis.horizontal,
+          padding: EdgeInsets.only(top: overflow ? 16 : 0),
+          child: DataTable(
+            showCheckboxColumn: false,
+            headingRowColor: WidgetStateProperty.all(const Color(0xFFF8FAFC)),
+            headingRowHeight: 44 * scale,
+            dataRowMinHeight: 48 * scale,
+            dataRowMaxHeight: 52 * scale,
+            horizontalMargin: 10,
+            columnSpacing: 16,
+            dataRowColor: WidgetStateProperty.resolveWith((states) =>
+                states.contains(WidgetState.selected)
+                    ? const Color(0xFFEFF6FF)
+                    : Colors.white),
+            columns: [
+              for (final field in fields)
+                DataColumn(
+                  columnWidth: FixedColumnWidth(field.width * scale + extra),
+                  numeric: field.amount,
+                  label: Flexible(
+                    child: FittedBox(
+                        fit: BoxFit.scaleDown, child: _heading(field)),
+                  ),
                 ),
-              ),
+            ],
+            rows: [
+              for (final (index, record) in widget.records.indexed)
+                _row(record, index, fields),
             ],
           ),
         ),
-      );
-    }
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        if (constraints.maxWidth > 800) {
-          return _buildDesktopTable(pm, sorted);
-        }
-        return _buildMobileCards(pm, sorted);
-      },
+      ),
     );
   }
 
-  Widget _buildDesktopTable(PmTokens pm, List<dynamic> sorted) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        // Calculate dynamic column spacing based on visible columns and available width
-        int colCount = 4; // Checkbox, ID, SiteName, Action
-        double estimatedContentWidth = 360.0; // base for 4 mandatory columns
+  Widget _heading(PmTableColumn field) {
+    if (field == PmTableColumn.selection) {
+      final all = _selectedIds.length == widget.records.length;
+      return _checkbox(
+          all,
+          'Select all rows',
+          () => setState(() {
+                _selectedIds.clear();
+                if (!all) {
+                  _selectedIds
+                      .addAll(widget.records.map((r) => r.id as String));
+                }
+              }));
+    }
+    final title = field.title(widget.isPurchase).toUpperCase();
+    if (field.sortable) {
+      return _SortHeader(
+          title: title,
+          isActive: widget.sortField == field.key,
+          isAsc: widget.sortAscending,
+          onTap: () => widget.onSort(field.key));
+    }
+    return Text(title,
+        style: const TextStyle(
+            fontSize: 10.5,
+            fontWeight: FontWeight.w800,
+            color: Color(0xFF475569)));
+  }
 
-        if (_visibleColumns.contains('type')) {
-          colCount++;
-          estimatedContentWidth += 90.0;
-        }
-        if (_visibleColumns.contains('party_name')) {
-          colCount++;
-          estimatedContentWidth += 140.0;
-        }
-        if (_visibleColumns.contains('mobile')) {
-          colCount++;
-          estimatedContentWidth += 100.0;
-        }
-        if (_visibleColumns.contains('address')) {
-          colCount++;
-          estimatedContentWidth += 140.0;
-        }
-        if (_visibleColumns.contains('order_value')) {
-          colCount++;
-          estimatedContentWidth += 100.0;
-        }
-        if (!widget.isPurchase && _visibleColumns.contains('extra_work')) {
-          colCount++;
-          estimatedContentWidth += 90.0;
-        }
-        if (_visibleColumns.contains('payment_recd')) {
-          colCount++;
-          estimatedContentWidth += 100.0;
-        }
-        if (_visibleColumns.contains('balance')) {
-          colCount++;
-          estimatedContentWidth += 100.0;
-        }
-        if (_visibleColumns.contains('reminder_date')) {
-          colCount++;
-          estimatedContentWidth += 100.0;
-        }
-
-        final gaps = colCount > 1 ? colCount - 1 : 1;
-        const baseSpacing = 16.0;
-        double dynamicSpacing = baseSpacing;
-
-        // If card width is larger than content width, distribute extra space across gaps to fit screen
-        if (constraints.maxWidth > estimatedContentWidth) {
-          final extraSpace = constraints.maxWidth - estimatedContentWidth;
-          dynamicSpacing = math.max(baseSpacing, (extraSpace / gaps) + 12.0);
-        }
-
-        return PmCard(
-          padding: EdgeInsets.zero,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // Table Actions & Column Visibility Toolbar
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                decoration: const BoxDecoration(
-                  border: Border(bottom: BorderSide(color: Color(0xFFF1F5F9))),
-                ),
-                child: Row(
-                  children: [
-                    if (_selectedIds.isNotEmpty) ...[
-                      Text(
-                        '${_selectedIds.length} selected',
-                        style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.bold,
-                            color: pm.destructive),
-                      ),
-                      const SizedBox(width: 12),
-                      PmButton(
-                        variant: PmButtonVariant.destructive,
-                        size: PmButtonSize.sm,
-                        onPressed: () {
-                          widget.onBulkDelete?.call(_selectedIds.toList());
-                          setState(() => _selectedIds.clear());
-                        },
-                        child: const Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(LucideIcons.trash2, size: 14),
-                            SizedBox(width: 6),
-                            Text('Delete Selected'),
-                          ],
-                        ),
-                      ),
-                    ],
-                    const Spacer(),
-                    PopupMenuButton<String>(
-                      tooltip: 'Show / Hide Columns',
-                      offset: const Offset(0, 36),
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12)),
-                      itemBuilder: (ctx) {
-                        final cols = <String, String>{
-                          'type': 'Type',
-                          'party_name': 'Party Print Name',
-                          'mobile': 'Mobile No.',
-                          'address': 'Address',
-                          'order_value': widget.isPurchase
-                              ? 'Quotation Value'
-                              : 'Order Value',
-                          if (!widget.isPurchase) 'extra_work': 'Extra Work',
-                          'payment_recd': 'Payment Received',
-                          'balance': 'Balance',
-                          'reminder_date': 'Reminder Date',
-                        };
-                        return cols.entries.map((entry) {
-                          final isVisible = _visibleColumns.contains(entry.key);
-                          return PopupMenuItem<String>(
-                            value: entry.key,
-                            child: Row(
-                              children: [
-                                Icon(
-                                  isVisible
-                                      ? LucideIcons.checkSquare
-                                      : LucideIcons.square,
-                                  size: 16,
-                                  color: isVisible
-                                      ? const Color(0xFF005CE6)
-                                      : const Color(0xFF94A3B8),
-                                ),
-                                const SizedBox(width: 10),
-                                Text(entry.value,
-                                    style: const TextStyle(fontSize: 13)),
-                              ],
-                            ),
-                          );
-                        }).toList();
-                      },
-                      onSelected: (colKey) {
-                        setState(() {
-                          if (_visibleColumns.contains(colKey)) {
-                            if (_visibleColumns.length > 1) {
-                              _visibleColumns.remove(colKey);
-                            }
-                          } else {
-                            _visibleColumns.add(colKey);
-                          }
-                        });
-                        _saveSavedColumns();
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: const Color(0xFFCBD5E1)),
-                        ),
-                        child: const Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(LucideIcons.slidersHorizontal,
-                                size: 14, color: Color(0xFF475569)),
-                            SizedBox(width: 6),
-                            Text(
-                              'Columns',
-                              style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: Color(0xFF475569)),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minWidth: constraints.maxWidth),
-                  child: DataTable(
-                    showCheckboxColumn: false,
-                    headingRowColor:
-                        WidgetStateProperty.all(const Color(0xFFF8FAFC)),
-                    headingRowHeight: 44,
-                    dataRowMinHeight: 48,
-                    dataRowMaxHeight: 52,
-                    dividerThickness: 1,
-                    dataRowColor: WidgetStateProperty.resolveWith((states) {
-                      if (states.contains(WidgetState.selected)) {
-                        return const Color(0xFFEFF6FF);
-                      }
-                      return Colors.white;
-                    }),
-                    horizontalMargin: 12,
-                    columnSpacing: dynamicSpacing,
-                    columns: [
-                      DataColumn(
-                        label: Checkbox(
-                          value: _selectedIds.length == sorted.length &&
-                              sorted.isNotEmpty,
-                          activeColor: const Color(0xFF005CE6),
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(4)),
-                          side: BorderSide(
-                            color: _selectedIds.isNotEmpty
-                                ? const Color(0xFF005CE6)
-                                : const Color(0xFF94A3B8),
-                            width: 1.5,
-                          ),
-                          onChanged: (val) => _toggleSelectAll(),
-                        ),
-                      ),
-                      DataColumn(
-                        label: _SortHeader(
-                          title: widget.isPurchase ? 'VENDOR ID' : 'ID',
-                          isActive: _sortField == 'id_no',
-                          isAsc: _sortAsc,
-                          onTap: () => _setSort('id_no'),
-                        ),
-                      ),
-                      if (_visibleColumns.contains('type'))
-                        const DataColumn(
-                            label: Text('TYPE',
-                                style: TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: Color(0xFF475569)))),
-                      DataColumn(
-                        label: _SortHeader(
-                          title: widget.isPurchase
-                              ? 'VENDOR NAME'
-                              : 'CUSTOMER / SITE NAME',
-                          isActive: _sortField == 'site_name',
-                          isAsc: _sortAsc,
-                          onTap: () => _setSort('site_name'),
-                        ),
-                      ),
-                      if (_visibleColumns.contains('party_name'))
-                        const DataColumn(
-                            label: Text('PARTY PRINT NAME',
-                                style: TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: Color(0xFF475569)))),
-                      if (_visibleColumns.contains('mobile'))
-                        const DataColumn(
-                            label: Text('MOBILE NO.',
-                                style: TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: Color(0xFF475569)))),
-                      if (_visibleColumns.contains('address'))
-                        const DataColumn(
-                            label: Text('ADDRESS',
-                                style: TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: Color(0xFF475569)))),
-                      if (_visibleColumns.contains('order_value'))
-                        DataColumn(
-                          numeric: true,
-                          label: _SortHeader(
-                            title:
-                                widget.isPurchase ? 'QUOTATION' : 'ORDER VALUE',
-                            isActive: _sortField == 'order_value',
-                            isAsc: _sortAsc,
-                            onTap: () => _setSort('order_value'),
-                          ),
-                        ),
-                      if (!widget.isPurchase &&
-                          _visibleColumns.contains('extra_work'))
-                        const DataColumn(
-                            numeric: true,
-                            label: Text('EXTRA WORK',
-                                style: TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: Color(0xFF475569)))),
-                      if (_visibleColumns.contains('payment_recd'))
-                        const DataColumn(
-                          numeric: true,
-                          label: Text('PAYMENT RECD',
-                              style: TextStyle(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w800,
-                                  color: Color(0xFF475569))),
-                        ),
-                      if (_visibleColumns.contains('balance'))
-                        DataColumn(
-                          numeric: true,
-                          label: _SortHeader(
-                            title: 'BALANCE',
-                            isActive: _sortField == 'balance',
-                            isAsc: _sortAsc,
-                            onTap: () => _setSort('balance'),
-                          ),
-                        ),
-                      if (_visibleColumns.contains('reminder_date'))
-                        const DataColumn(
-                            label: Text('REMINDER DATE',
-                                style: TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: Color(0xFF475569)))),
-                      const DataColumn(
-                          label: Text('ACTION',
-                              style: TextStyle(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w800,
-                                  color: Color(0xFF475569)))),
-                    ],
-                    rows: sorted.map((rec) {
-                      final isSelected = _selectedIds.contains(rec.id);
-                      final bal = rec.balance as double;
-                      final orderType =
-                          (rec.orderType ?? '').toString().toUpperCase();
-                      final isSwh = orderType.contains('SWH') ||
-                          orderType.contains('SOLAR');
-
-                      void openLedger() {
-                        context.push(
-                            '/pm/projects/${rec.id}${widget.isPurchase ? "?mode=purchase" : ""}');
-                      }
-
-                      Widget wrapCell(Widget child) {
-                        return InkWell(
-                          onTap: openLedger,
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: child,
-                          ),
-                        );
-                      }
-
-                      return DataRow(
-                        selected: isSelected,
-                        cells: [
-                          // Single square checkbox (not highlighted until selected)
-                          DataCell(
-                            Checkbox(
-                              value: isSelected,
-                              activeColor: const Color(0xFF005CE6),
-                              shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(4)),
-                              side: BorderSide(
-                                color: isSelected
-                                    ? const Color(0xFF005CE6)
-                                    : const Color(0xFF94A3B8),
-                                width: 1.5,
-                              ),
-                              onChanged: (val) => _toggleSelect(rec.id),
-                            ),
-                          ),
-                          DataCell(
-                            wrapCell(
-                              Text(
-                                '${rec.idNo}',
-                                style: const TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w800,
-                                    color: Color(0xFF0F172A)),
-                              ),
-                            ),
-                          ),
-                          if (_visibleColumns.contains('type'))
-                            DataCell(
-                              wrapCell(
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 8, vertical: 3),
-                                  decoration: BoxDecoration(
-                                    color: isSwh
-                                        ? const Color(0xFFE0F2FE)
-                                        : const Color(0xFFF1F5F9),
-                                    borderRadius: BorderRadius.circular(9999),
-                                    border: Border.all(
-                                      color: isSwh
-                                          ? const Color(0xFFBAE6FD)
-                                          : const Color(0xFFE2E8F0),
-                                    ),
-                                  ),
-                                  child: Text(
-                                    rec.orderType.toString().toUpperCase(),
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w800,
-                                      letterSpacing: 0.3,
-                                      color: isSwh
-                                          ? const Color(0xFF0284C7)
-                                          : const Color(0xFF475569),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          DataCell(
-                            wrapCell(
-                              ConstrainedBox(
-                                constraints:
-                                    const BoxConstraints(maxWidth: 180),
-                                child: Text(
-                                  rec.siteName.toString().toUpperCase(),
-                                  style: const TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: Color(0xFF0F172A),
-                                  ),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ),
-                          ),
-                          if (_visibleColumns.contains('party_name'))
-                            DataCell(
-                              wrapCell(
-                                ConstrainedBox(
-                                  constraints:
-                                      const BoxConstraints(maxWidth: 130),
-                                  child: Text(
-                                    rec.partyPrintName ?? '-',
-                                    style: const TextStyle(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w500,
-                                        color: Color(0xFF475569)),
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          if (_visibleColumns.contains('mobile'))
-                            DataCell(
-                              wrapCell(
-                                Text(
-                                  rec.mobileNumber != null &&
-                                          rec.mobileNumber!.isNotEmpty
-                                      ? rec.mobileNumber!
-                                      : '-',
-                                  style: const TextStyle(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w500,
-                                      color: Color(0xFF475569)),
-                                ),
-                              ),
-                            ),
-                          if (_visibleColumns.contains('address'))
-                            DataCell(
-                              wrapCell(
-                                ConstrainedBox(
-                                  constraints:
-                                      const BoxConstraints(maxWidth: 140),
-                                  child: Text(
-                                    rec.address ?? '-',
-                                    style: const TextStyle(
-                                        fontSize: 11, color: Color(0xFF64748B)),
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          if (_visibleColumns.contains('order_value'))
-                            DataCell(
-                              wrapCell(
-                                Text(
-                                  '₹${_currencyFormat.format(rec.orderValue)}',
-                                  style: const TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                      color: Color(0xFF0F172A)),
-                                ),
-                              ),
-                            ),
-                          if (!widget.isPurchase &&
-                              _visibleColumns.contains('extra_work'))
-                            DataCell(
-                              wrapCell(
-                                Text(
-                                  rec.extraWorkValue > 0
-                                      ? '₹${_currencyFormat.format(rec.extraWorkValue)}'
-                                      : '-',
-                                  style: const TextStyle(
-                                      fontSize: 11.5, color: Color(0xFF64748B)),
-                                ),
-                              ),
-                            ),
-                          // Light green column background for PAYMENT RECD
-                          if (_visibleColumns.contains('payment_recd'))
-                            DataCell(
-                              wrapCell(
-                                Container(
-                                  alignment: Alignment.centerRight,
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 8, vertical: 5),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFF0FDF4),
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: Text(
-                                    '₹${_currencyFormat.format(rec.paymentReceived)}',
-                                    style: const TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w800,
-                                      color: Color(0xFF16A34A),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          if (_visibleColumns.contains('balance'))
-                            DataCell(
-                              wrapCell(
-                                Text(
-                                  '₹${_currencyFormat.format(bal)}',
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w800,
-                                    color: Color(0xFF16A34A),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          if (_visibleColumns.contains('reminder_date'))
-                            DataCell(
-                              wrapCell(
-                                rec.reminderDate != null
-                                    ? Container(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 8, vertical: 3),
-                                        decoration: BoxDecoration(
-                                          color: const Color(0xFFEFF6FF),
-                                          borderRadius:
-                                              BorderRadius.circular(9999),
-                                          border: Border.all(
-                                              color: const Color(0xFFBFDBFE)),
-                                        ),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            const Icon(LucideIcons.calendar,
-                                                size: 11,
-                                                color: Color(0xFF005CE6)),
-                                            const SizedBox(width: 4),
-                                            Text(
-                                              _dateFormat
-                                                  .format(rec.reminderDate!),
-                                              style: const TextStyle(
-                                                fontSize: 10.5,
-                                                fontWeight: FontWeight.w700,
-                                                color: Color(0xFF005CE6),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      )
-                                    : const Text('-',
-                                        style: TextStyle(
-                                            fontSize: 11.5,
-                                            color: Color(0xFF94A3B8))),
-                              ),
-                            ),
-                          DataCell(
-                            InkWell(
-                              onTap: openLedger,
-                              borderRadius: BorderRadius.circular(6),
-                              child: const Padding(
-                                padding: EdgeInsets.symmetric(
-                                    horizontal: 6, vertical: 4),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(LucideIcons.externalLink,
-                                        size: 13, color: Color(0xFF005CE6)),
-                                    SizedBox(width: 4),
-                                    Text(
-                                      'Ledger',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w800,
-                                        color: Color(0xFF005CE6),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      );
-                    }).toList(),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        );
-      },
+  Widget _checkbox(bool selected, String label, VoidCallback onChanged) {
+    return Checkbox(
+      value: selected,
+      semanticLabel: label,
+      activeColor: _blue,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+      side: const BorderSide(color: Color(0xFF94A3B8), width: 1.5),
+      onChanged: (_) => onChanged(),
     );
+  }
+
+  DataRow _row(dynamic rec, int index, List<PmTableColumn> fields) {
+    final id = rec.id as String;
+    final selected = _selectedIds.contains(id);
+    void openLedger() {
+      context
+          .push('/pm/projects/$id${widget.isPurchase ? "?mode=purchase" : ""}');
+    }
+
+    return DataRow(
+      key: ValueKey(id),
+      selected: selected,
+      cells: [
+        for (final field in fields)
+          if (field == PmTableColumn.selection)
+            DataCell(_checkbox(
+                selected,
+                'Select ${rec.siteName}',
+                () => setState(() {
+                      if (!_selectedIds.add(id)) _selectedIds.remove(id);
+                    })))
+          else
+            DataCell(_value(field, rec, index), onTap: openLedger),
+      ],
+    );
+  }
+
+  Widget _value(PmTableColumn field, dynamic rec, int index) {
+    const muted = Color(0xFF475569);
+    const ink = Color(0xFF0F172A);
+    const green = Color(0xFF168344);
+    Widget text(Object? value,
+        {bool strong = false, Color? color, int lines = 1}) {
+      final label = value?.toString().trim() ?? '';
+      return Text(label.isEmpty ? '–' : label,
+          maxLines: lines,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+              fontSize: strong ? 12 : 11.5,
+              fontWeight: strong ? FontWeight.w800 : FontWeight.w500,
+              color: color ?? (strong ? ink : muted)));
+    }
+
+    String money(num value) => '₹${_currencyFormat.format(value)}';
+    String date(DateTime? value) =>
+        value == null ? '–' : _dateFormat.format(value.toLocal());
+
+    switch (field) {
+      case PmTableColumn.selection:
+        throw StateError('Row selection is handled separately');
+      case PmTableColumn.serial:
+        return text(index + 1);
+      case PmTableColumn.id:
+        return text(rec.idNo, strong: true);
+      case PmTableColumn.name:
+        return text(rec.siteName.toString().toUpperCase(), strong: true);
+      case PmTableColumn.party:
+        return text(rec.partyPrintName);
+      case PmTableColumn.firm:
+        return text(widget.isPurchase &&
+                (rec.firmName?.toString().trim().isNotEmpty ?? false)
+            ? rec.firmName
+            : widget.companyName);
+      case PmTableColumn.phone:
+        return text(rec.mobileNumber);
+      case PmTableColumn.address:
+        return text(rec.address, lines: 2);
+      case PmTableColumn.gst:
+        return text(rec.gstNo);
+      case PmTableColumn.salesperson:
+        return text(rec.salesMan);
+      case PmTableColumn.order:
+        return text(money(rec.orderValue), strong: true);
+      case PmTableColumn.extra:
+        return text(rec.extraWorkValue == 0 ? '–' : money(rec.extraWorkValue));
+      case PmTableColumn.payment:
+        return Container(
+          alignment: Alignment.centerRight,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          decoration: BoxDecoration(
+              color: const Color(0xFFF0FDF4),
+              borderRadius: BorderRadius.circular(6)),
+          child: text(money(rec.paymentReceived), strong: true, color: green),
+        );
+      case PmTableColumn.balance:
+        return text(money(rec.balance), strong: true, color: green);
+      case PmTableColumn.type:
+        final type = rec.orderType.toString().toUpperCase();
+        final solar = type.contains('SWH') || type.contains('SOLAR');
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          decoration: BoxDecoration(
+              color: solar ? const Color(0xFFE0F2FE) : const Color(0xFFF1F5F9),
+              borderRadius: BorderRadius.circular(30),
+              border: Border.all(
+                  color: solar
+                      ? const Color(0xFFBAE6FD)
+                      : const Color(0xFFE2E8F0))),
+          child: Text(type,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w800,
+                  color: solar ? const Color(0xFF0284C7) : muted)),
+        );
+      case PmTableColumn.reminder:
+        if (rec.reminderDate == null) return text(null);
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          decoration: BoxDecoration(
+              color: const Color(0xFFEFF6FF),
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: const Color(0xFFBFDBFE))),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            const Icon(LucideIcons.calendar, size: 11, color: _blue),
+            const SizedBox(width: 4),
+            Flexible(
+                child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: text(_dateFormat.format(rec.reminderDate),
+                        color: _blue))),
+          ]),
+        );
+      case PmTableColumn.created:
+        return text(date(rec.createdAt));
+      case PmTableColumn.updated:
+        return text(date(rec.updatedAt));
+      case PmTableColumn.lastCall:
+        return text(rec.lastCallRemark, lines: 2);
+      case PmTableColumn.workRemark:
+        return text(rec.workRemark, lines: 2);
+      case PmTableColumn.hpType:
+        return text(rec.hpType);
+      case PmTableColumn.hpQty:
+        return text(rec.hpQty);
+      case PmTableColumn.tankType:
+        return text(rec.tankType);
+      case PmTableColumn.tankQty:
+        return text(rec.tankQty);
+      case PmTableColumn.tankCapacity:
+        return text(rec.gl);
+      case PmTableColumn.salesM:
+        return text(money(rec.salesMValue));
+      case PmTableColumn.outward:
+        return text(money(rec.mOutwardValue));
+      case PmTableColumn.mBalance:
+        return text(money(rec.mBalance));
+      case PmTableColumn.action:
+        return const FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(LucideIcons.externalLink, size: 13, color: _blue),
+              SizedBox(width: 4),
+              Text('Ledger',
+                  style: TextStyle(
+                      fontSize: 12, fontWeight: FontWeight.w800, color: _blue)),
+            ]));
+    }
   }
 
   Widget _buildMobileCards(PmTokens pm, List<dynamic> sorted) {
@@ -962,8 +682,9 @@ class _PmDirectoryTableState extends State<PmDirectoryTable> {
 
                     // Progress Bar for Payment Collection
                     if (orderVal > 0) ...[
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        spacing: 6,
                         children: [
                           Text(
                             'Collection Progress',

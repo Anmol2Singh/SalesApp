@@ -10,11 +10,12 @@ import '../../../../core/router/app_router.dart';
 import '../../../../core/providers/sidebar_provider.dart';
 import '../../../auth/providers/auth_provider.dart';
 import 'pm_app_settings_dialog.dart';
+import '../../../../core/widgets/data_refresh_button.dart';
 
 class PmHeaderBar extends ConsumerStatefulWidget {
   final String searchQuery;
   final ValueChanged<String> onSearchChanged;
-  final VoidCallback? onRefresh;
+  final Future<void> Function()? onRefresh;
 
   const PmHeaderBar({
     super.key,
@@ -607,6 +608,12 @@ class _PmHeaderBarState extends ConsumerState<PmHeaderBar> {
             ),
           );
 
+          final refreshButton = DataRefreshButton(
+            onPressed: widget.onRefresh,
+            tooltip: 'Refresh directory',
+            icon: const Icon(Icons.refresh_rounded, size: 20, color: Color(0xFF475569)),
+          );
+
           // 6. Settings gear button
           final settingsButton = Tooltip(
             message: 'App Settings & Company Management',
@@ -654,6 +661,7 @@ class _PmHeaderBarState extends ConsumerState<PmHeaderBar> {
                 const SizedBox(width: 10),
                 buildAddCustomerButton(isMobile: false),
                 const SizedBox(width: 10),
+                refreshButton,
                 settingsButton,
               ],
             );
@@ -668,8 +676,7 @@ class _PmHeaderBarState extends ConsumerState<PmHeaderBar> {
                   children: [
                     collapseButton,
                     const SizedBox(width: 10),
-                    companyBlock,
-                    const Spacer(),
+                    Expanded(child: companyBlock),
                     modeSwitcher,
                     const SizedBox(width: 10),
                     settingsButton,
@@ -679,6 +686,7 @@ class _PmHeaderBarState extends ConsumerState<PmHeaderBar> {
                 Row(
                   children: [
                     Expanded(child: searchBar),
+                    refreshButton,
                     const SizedBox(width: 12),
                     buildDailyTxButton(isMobile: false),
                     const SizedBox(width: 8),
@@ -706,7 +714,7 @@ class _PmHeaderBarState extends ConsumerState<PmHeaderBar> {
               ),
               const SizedBox(height: 10),
               // Row 2: Search Bar
-              searchBar,
+              Row(children: [Expanded(child: searchBar), refreshButton]),
               const SizedBox(height: 10),
               // Row 3: Command Control Strip (Mode Switcher + Action Button)
               Row(

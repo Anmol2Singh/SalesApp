@@ -1,6 +1,7 @@
 // lib/features/purchase_order/screens/purchase_queue_screen.dart
 
 import 'package:flutter/material.dart';
+import 'package:salesapp/core/widgets/data_refresh_button.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -50,7 +51,7 @@ class PurchaseQueueScreen extends ConsumerWidget {
       backgroundColor: AppColors.background,
       body: RefreshIndicator(
         color: AppColors.primary,
-        onRefresh: () async => ref.invalidate(purchaseQueueProvider),
+        onRefresh: () => refreshWithFeedback(context, () => ref.refresh(purchaseQueueProvider.future)),
         child: CustomScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
@@ -211,10 +212,10 @@ class PurchaseQueueScreen extends ConsumerWidget {
               ),
               actions: [
                 const SyncStatusIndicator(),
-                IconButton(
+                DataRefreshButton(
                   icon: const Icon(Icons.refresh, color: Colors.white),
                   tooltip: 'Refresh',
-                  onPressed: () => ref.invalidate(purchaseQueueProvider),
+                  onPressed: () => ref.refresh(purchaseQueueProvider.future),
                 ),
                 IconButton(
                   icon: const Icon(Icons.logout, color: Colors.white),

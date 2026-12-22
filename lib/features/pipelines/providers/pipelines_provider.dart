@@ -22,6 +22,7 @@ class PipelinesNotifier extends StateNotifier<AsyncValue<List<SalesPipeline>>> {
   static const int _pageSize = 100;
   bool _hasMore = true;
   bool _isLoading = false;
+  int _loadVersion = 0;
 
   bool get hasMore => _hasMore;
   bool get isLoading => _isLoading;
@@ -91,7 +92,9 @@ class PipelinesNotifier extends StateNotifier<AsyncValue<List<SalesPipeline>>> {
   }
 
   Future<void> load({bool refresh = false, bool isSilent = false}) async {
-    if (_isLoading && !refresh) return;
+    if (!mounted || (_isLoading && !refresh)) return;
+    if (!_hasMore && !refresh) return;
+    final version = ++_loadVersion;
     if (refresh) {
       _page = 0;
       _hasMore = true;
@@ -99,8 +102,6 @@ class PipelinesNotifier extends StateNotifier<AsyncValue<List<SalesPipeline>>> {
         state = const AsyncValue.loading();
       }
     }
-    if (!_hasMore && !refresh) return;
-
     _isLoading = true;
 
     const supabaseUrl = AppConfig.supabaseUrl;
@@ -182,7 +183,9 @@ class PipelinesNotifier extends StateNotifier<AsyncValue<List<SalesPipeline>>> {
       }
 
       final response =
-          await query.order('updated_at', ascending: false).range(from, to);
+          await query.order('updated_at', ascending: false)
+              .order('id', ascending: true).range(from, to);
+      if (!mounted || version != _loadVersion) return;
       final pipelines = (response as List<dynamic>)
           .map((json) => SalesPipeline.fromJson(json as Map<String, dynamic>))
           .toList();
@@ -202,9 +205,9 @@ class PipelinesNotifier extends StateNotifier<AsyncValue<List<SalesPipeline>>> {
       }
       state = AsyncValue.data(dealMap.values.toList());
     } catch (e, st) {
-      if (mounted) state = AsyncValue.error(e, st);
+      if (mounted && version == _loadVersion) state = AsyncValue.error(e, st);
     } finally {
-      _isLoading = false;
+      if (version == _loadVersion) _isLoading = false;
     }
   }
 

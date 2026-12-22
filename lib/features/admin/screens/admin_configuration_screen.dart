@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:salesapp/core/widgets/data_refresh_button.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -233,13 +234,10 @@ class _AdminConfigurationScreenState extends ConsumerState<AdminConfigurationScr
               ),
               title: const Text('System Configuration'),
               actions: [
-                IconButton(
+                DataRefreshButton(
                   icon: const Icon(Icons.refresh),
                   tooltip: 'Refresh',
-                  onPressed: () {
-                    ref.read(appConfigProvider.notifier).fetchConfig();
-                    ref.invalidate(appConfigAuditProvider);
-                  },
+                  onPressed: () => _reloadPage(ref),
                 ),
               ],
             ),
@@ -286,13 +284,10 @@ class _AdminConfigurationScreenState extends ConsumerState<AdminConfigurationScr
                   ),
                 ),
                 if (widget.isEmbedded)
-                  IconButton(
+                  DataRefreshButton(
                     icon: const Icon(Icons.refresh, color: AppColors.textSecondary),
                     tooltip: 'Refresh',
-                    onPressed: () {
-                      ref.read(appConfigProvider.notifier).fetchConfig();
-                      ref.invalidate(appConfigAuditProvider);
-                    },
+                    onPressed: () => _reloadPage(ref),
                   ),
               ],
             ),
@@ -623,3 +618,10 @@ class _AdminConfigurationScreenState extends ConsumerState<AdminConfigurationScr
   }
 }
 
+
+Future<void> _reloadPage(WidgetRef ref) async {
+  await Future.wait<void>([
+    ref.read(appConfigProvider.notifier).fetchConfig(throwOnError: true),
+    ref.refresh(appConfigAuditProvider.future),
+  ]);
+}

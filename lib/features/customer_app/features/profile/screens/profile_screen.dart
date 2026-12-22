@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:salesapp/features/customer_app/core/theme/app_theme.dart';
@@ -8,6 +9,7 @@ import 'package:salesapp/features/customer_app/shared/widgets/glass_card.dart';
 import 'package:salesapp/features/customer_app/shared/widgets/toast_service.dart';
 import 'package:salesapp/core/providers/theme_provider.dart';
 import 'package:salesapp/core/providers/supabase_provider.dart';
+import 'package:salesapp/core/services/customer_contact_check.dart';
 import 'package:salesapp/features/customer_app/features/services/screens/amc_avail_screen.dart';
 import 'package:salesapp/core/widgets/logout_helper.dart';
 
@@ -22,53 +24,48 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   bool _pushNotifications = true;
   bool _smsAlerts = true;
   bool _emailAlerts = false;
-  int _defaultAddressIndex = 0;
-  bool _hasInitializedAddresses = false;
+  bool _savingPreferences = false;
   bool _hasCheckedDirectAmc = false;
   bool _directAmcActive = false;
   String? _directAmcNumber;
   DateTime? _directAmcEndDate;
 
-  final List<String> _addresses = [];
+  String? _profileUid;
 
   Future<void> _checkDirectAmc(String? phone, String? email) async {
-    if (_hasCheckedDirectAmc) return;
+    if (_hasCheckedDirectAmc ||
+        ((phone ?? '').isEmpty && (email ?? '').isEmpty)) return;
     _hasCheckedDirectAmc = true;
+    final uid = _profileUid;
     try {
       final supabase = ref.read(supabaseClientProvider);
-      final cleanPhone = (phone ?? '').replaceAll(RegExp(r'\D'), '');
-      final last10 = cleanPhone.length >= 10
-          ? cleanPhone.substring(cleanPhone.length - 10)
-          : cleanPhone;
-
-      String? custId;
-      if (last10.isNotEmpty) {
-        final cRes =
-            await supabase.from('customers').select('id, phone').isFilter('parent_customer_id', null).limit(50);
-        for (final row in (cRes as List? ?? [])) {
-          final rp =
-              (row['phone'] as String?)?.replaceAll(RegExp(r'\D'), '') ?? '';
-          if (rp.isNotEmpty &&
-              (rp == cleanPhone ||
-                  rp.endsWith(last10) ||
-                  last10.endsWith(rp))) {
-            custId = row['id'] as String;
-            break;
-          }
-        }
-      }
-
-      var query =
-          supabase.from('amc_contracts').select('amc_number, status, end_date');
-      if (custId != null) {
-        query = query.eq('customer_id', custId);
-      }
-      final contracts =
-          await query.order('created_at', ascending: false).limit(10);
+      final customer = await findExistingCustomer(
+        supabase,
+        phone: phone ?? '',
+        email: email ?? '',
+      );
+      if (customer == null || !mounted || uid != _profileUid) return;
+      final contracts = await supabase
+          .from('amc_contracts')
+          .select('amc_number, status, start_date, end_date')
+          .eq('customer_id', customer['id'])
+          .order('created_at', ascending: false);
       for (final c in (contracts as List? ?? [])) {
         final status = (c['status'] as String? ?? '').toLowerCase();
-        if (status == 'active' || status == 'approved') {
-          if (mounted) {
+        if (status == 'active' ||
+            status == 'expiring_soon' ||
+            status == 'approved') {
+          final startDate =
+              DateTime.tryParse(c['start_date']?.toString() ?? '');
+          final endDate = DateTime.tryParse(c['end_date']?.toString() ?? '');
+          final today = DateUtils.dateOnly(DateTime.now());
+          if ((startDate != null &&
+                  DateUtils.dateOnly(startDate).isAfter(today)) ||
+              (endDate != null &&
+                  DateUtils.dateOnly(endDate).isBefore(today))) {
+            continue;
+          }
+          if (mounted && uid == _profileUid) {
             setState(() {
               _directAmcActive = true;
               _directAmcNumber = c['amc_number'] as String?;
@@ -86,112 +83,120 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     confirmAndSignOut(context, ref);
   }
 
-  void _deleteAddress(int index) {
-    setState(() {
-      _addresses.removeAt(index);
-    });
-    ToastService.show(
-      context,
-      'Address deleted successfully.',
-      type: ToastType.success,
-    );
+  Future<void> _savePreferences(String uid,
+      {String? displayName, List<String>? addresses}) async {
+    if (_savingPreferences || uid != _profileUid) return;
+    setState(() => _savingPreferences = true);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = addresses != null
+          ? await prefs.setStringList('customer_addresses_$uid', addresses)
+          : await prefs.setString('customer_display_name_$uid', displayName!);
+      if (!mounted || uid != _profileUid) return;
+      if (!saved) throw StateError('Save failed');
+      ref.invalidate(userProfileProvider);
+      ToastService.show(context, 'Saved on this device.',
+          type: ToastType.success);
+    } catch (_) {
+      if (mounted) {
+        ToastService.show(context, 'Could not save. Please try again.',
+            type: ToastType.error);
+      }
+    } finally {
+      if (mounted) setState(() => _savingPreferences = false);
+    }
   }
 
-  void _editAddress(int index) {
-    final controller = TextEditingController(text: _addresses[index]);
-    showDialog(
+  Future<void> _editPreference(
+      {String? name, List<String>? addresses, int? index}) async {
+    final uid = _profileUid;
+    if (uid == null || _savingPreferences) return;
+    final isName = name != null;
+    String value = name ?? (index == null ? '' : addresses![index]);
+    final result = await showDialog<String>(
       context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: AppColors.bgSecondary,
-        title: const Text(
-          'Edit Saved Address',
-          style: TextStyle(color: Colors.white),
-        ),
-        content: TextField(
-          controller: controller,
-          style: const TextStyle(color: Colors.white),
-          decoration: const InputDecoration(
-            hintText: 'Enter complete address...',
-            hintStyle: TextStyle(color: AppColors.textSecondary),
-          ),
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        title: Text(isName
+            ? 'Edit display name'
+            : (index == null ? 'Add saved address' : 'Edit saved address')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+                'Saved for this account on this device. Your billing details stay unchanged.'),
+            const SizedBox(height: 12),
+            TextFormField(
+              initialValue: value,
+              autofocus: true,
+              maxLines: isName ? 1 : 4,
+              decoration: InputDecoration(
+                  labelText: isName ? 'Display name' : 'Address'),
+              onChanged: (text) => value = text,
+            ),
+          ],
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel', style: TextStyle(color: Colors.white)),
-          ),
+              onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: AppColors.accent),
             onPressed: () {
-              final newAddr = controller.text.trim();
-              if (newAddr.isNotEmpty) {
-                setState(() {
-                  _addresses[index] = newAddr;
-                });
-                Navigator.pop(context);
-                ToastService.show(
-                  context,
-                  'Address updated successfully.',
-                  type: ToastType.success,
-                );
-              }
+              if (value.trim().isNotEmpty) Navigator.pop(ctx, value.trim());
             },
-            child: const Text('Save', style: TextStyle(color: Colors.white)),
+            child: const Text('Save'),
           ),
         ],
       ),
     );
+    if (!mounted || result == null) return;
+    if (isName) {
+      await _savePreferences(uid, displayName: result);
+    } else {
+      final updated = [...addresses!];
+      if (index == null) {
+        updated.add(result);
+      } else {
+        updated[index] = result;
+      }
+      await _savePreferences(uid, addresses: updated);
+    }
   }
 
-  void _addAddress() {
-    // Show quick dialog to add address
-    final controller = TextEditingController();
-    showDialog(
+  Future<void> _deleteAddress(List<String> addresses, int index) async {
+    final uid = _profileUid;
+    if (uid == null || _savingPreferences) return;
+    final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: AppColors.bgSecondary,
-        title: const Text(
-          'Add Saved Address',
-          style: TextStyle(color: Colors.white),
-        ),
-        content: TextField(
-          controller: controller,
-          style: const TextStyle(color: Colors.white),
-          decoration: const InputDecoration(
-            hintText: 'Enter complete address...',
-            hintStyle: TextStyle(color: AppColors.textSecondary),
-          ),
-        ),
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        title: const Text('Remove saved address from this device?'),
+        content: Text(addresses[index]),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel', style: TextStyle(color: Colors.white)),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              final text = controller.text.trim();
-              if (text.isNotEmpty) {
-                setState(() {
-                  _addresses.add(text);
-                });
-                Navigator.pop(context);
-                ToastService.show(
-                  context,
-                  'Address added successfully!',
-                  type: ToastType.success,
-                );
-              }
-            },
-            child: const Text('Add'),
-          ),
+              onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Remove')),
         ],
       ),
     );
+    if (mounted && confirmed == true) {
+      await _savePreferences(uid, addresses: [...addresses]..removeAt(index));
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final profileAsync = ref.watch(userProfileProvider);
+    final uid = ref.watch(authStateProvider).valueOrNull;
+    if (_profileUid != uid) {
+      _profileUid = uid;
+      _hasCheckedDirectAmc = false;
+      _directAmcActive = false;
+      _directAmcNumber = null;
+      _directAmcEndDate = null;
+    }
     final productsAsync = ref.watch(productsProvider);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final textColor = isDark ? Colors.white : AppColors.textPrimaryLight;
@@ -210,19 +215,14 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       ),
       body: profileAsync.when(
         data: (profile) {
-          final name = profile['name'] ?? 'Jane Doe';
-          final email = profile['email'] ?? 'jane.doe@example.com';
-          final phone = profile['phone'] ?? '+91 99999 99999';
+          final name = profile['displayName'] ?? profile['name'] ?? 'Customer';
+          final email = profile['email'] ?? '';
+          final phone = profile['phone'] ?? '';
 
-          if (!_hasInitializedAddresses) {
-            final saved = (profile['savedAddresses'] as List?)
-                    ?.whereType<String>()
-                    .toList() ??
-                [];
-            _addresses.addAll(saved);
-            _hasInitializedAddresses = true;
-          }
-
+          final addresses = (profile['savedAddresses'] as List?)
+                  ?.whereType<String>()
+                  .toList() ??
+              <String>[];
           _checkDirectAmc(phone, email);
 
           return SingleChildScrollView(
@@ -299,13 +299,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                           Icons.edit_outlined,
                           color: AppColors.accent,
                         ),
-                        onPressed: () {
-                          ToastService.show(
-                            context,
-                            'Edit profile feature coming soon!',
-                            type: ToastType.info,
-                          );
-                        },
+                        tooltip: 'Edit display name',
+                        onPressed: _savingPreferences
+                            ? null
+                            : () => _editPreference(name: name),
                       ),
                     ],
                   ),
@@ -509,6 +506,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                                     MaterialPageRoute(
                                         builder: (_) => const AmcAvailScreen()),
                                   );
+                                  if (!mounted) return;
                                   _hasCheckedDirectAmc = false;
                                   ref.invalidate(productsProvider);
                                   final p = ref.read(userProfileProvider).value;
@@ -544,12 +542,15 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                         Icons.add_circle_outline,
                         color: AppColors.accent,
                       ),
-                      onPressed: _addAddress,
+                      tooltip: 'Add saved address',
+                      onPressed: _savingPreferences
+                          ? null
+                          : () => _editPreference(addresses: addresses),
                     ),
                   ],
                 ),
                 const SizedBox(height: 8),
-                if (_addresses.isEmpty)
+                if (addresses.isEmpty)
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 8.0),
                     child: Text(
@@ -558,7 +559,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     ),
                   )
                 else
-                  ...List.generate(_addresses.length, (idx) {
+                  ...List.generate(addresses.length, (idx) {
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 10.0),
                       child: GlassCard(
@@ -573,7 +574,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                             const SizedBox(width: 12),
                             Expanded(
                               child: Text(
-                                _addresses[idx],
+                                addresses[idx],
                                 style: TextStyle(
                                   color: textColor,
                                   fontSize: 12.5,
@@ -582,22 +583,24 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                             ),
                             IconButton(
                               icon: Icon(
-                                _defaultAddressIndex == idx
-                                    ? Icons.star
-                                    : Icons.star_border,
-                                color: _defaultAddressIndex == idx
+                                idx == 0 ? Icons.star : Icons.star_border,
+                                color: idx == 0
                                     ? AppColors.accent
                                     : AppColors.textSecondary,
                                 size: 20,
                               ),
-                              onPressed: () {
-                                setState(() => _defaultAddressIndex = idx);
-                                ToastService.show(
-                                  context,
-                                  'Default address updated.',
-                                  type: ToastType.success,
-                                );
-                              },
+                              tooltip: idx == 0
+                                  ? 'Default address'
+                                  : 'Use as default address',
+                              onPressed: _savingPreferences ||
+                                      idx == 0 ||
+                                      uid == null
+                                  ? null
+                                  : () {
+                                      final updated = [...addresses];
+                                      updated.insert(0, updated.removeAt(idx));
+                                      _savePreferences(uid, addresses: updated);
+                                    },
                             ),
                             IconButton(
                               icon: const Icon(
@@ -605,7 +608,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                                 color: AppColors.accent,
                                 size: 20,
                               ),
-                              onPressed: () => _editAddress(idx),
+                              tooltip: 'Edit saved address',
+                              onPressed: _savingPreferences
+                                  ? null
+                                  : () => _editPreference(
+                                      addresses: addresses, index: idx),
                             ),
                             IconButton(
                               icon: const Icon(
@@ -613,7 +620,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                                 color: AppColors.danger,
                                 size: 20,
                               ),
-                              onPressed: () => _deleteAddress(idx),
+                              tooltip: 'Remove saved address',
+                              onPressed: _savingPreferences
+                                  ? null
+                                  : () => _deleteAddress(addresses, idx),
                             ),
                           ],
                         ),

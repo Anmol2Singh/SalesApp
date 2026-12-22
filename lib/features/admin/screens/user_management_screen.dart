@@ -1370,8 +1370,11 @@ class _UserTile extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 10),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 6,
             children: [
               Wrap(
                 spacing: 6,
@@ -1396,6 +1399,7 @@ class _UserTile extends StatelessWidget {
                     ),
                   ),
                   OutlinedButton.icon(
+                    key: ValueKey('staff-access-${user.id}'),
                     onPressed: () {
                       context.push('${AppRoutes.accessControl}?userId=${user.id}');
                     },
@@ -1490,10 +1494,12 @@ class _UserPasswordWidgetState extends State<_UserPasswordWidget> {
         children: [
           Icon(Icons.key_off_outlined, size: 12, color: Colors.grey.shade400),
           const SizedBox(width: 4),
-          Text(
-            'Password: not set',
-            style: TextStyle(
-                fontFamily: 'Inter', fontSize: 11, color: Colors.grey.shade500),
+          Flexible(
+            child: Text(
+              'Password: not set',
+              style: TextStyle(
+                  fontFamily: 'Inter', fontSize: 11, color: Colors.grey.shade500),
+            ),
           ),
         ],
       );
@@ -1520,13 +1526,15 @@ class _UserPasswordWidgetState extends State<_UserPasswordWidget> {
                 color: Colors.grey.shade600,
                 fontWeight: FontWeight.w600),
           ),
-          Text(
-            _revealed ? widget.password! : '••••••••',
-            style: const TextStyle(
-                fontFamily: 'monospace',
-                fontSize: 11.5,
-                fontWeight: FontWeight.w700,
-                color: Color(0xFF0F172A)),
+          Flexible(
+            child: Text(
+              _revealed ? widget.password! : '••••••••',
+              style: const TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF0F172A)),
+            ),
           ),
           const SizedBox(width: 4),
           InkWell(

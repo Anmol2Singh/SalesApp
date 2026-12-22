@@ -1,6 +1,7 @@
 // lib/features/daily_tasks/screens/daily_tasks_screen.dart
 
 import 'package:flutter/material.dart';
+import 'package:salesapp/core/widgets/data_refresh_button.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 import '../../../core/theme/app_theme.dart';
@@ -199,7 +200,7 @@ class _DailyTasksScreenState extends ConsumerState<DailyTasksScreen> {
         },
       ),
       body: RefreshIndicator(
-        onRefresh: () => ref.read(dailyTasksProvider.notifier).loadTasks(),
+        onRefresh: () => refreshWithFeedback(context, () => reloadState(ref, dailyTasksProvider, ref.read(dailyTasksProvider.notifier).loadTasks())),
         child: CustomScrollView(
           slivers: [
             // Branded App Bar
@@ -433,10 +434,10 @@ class _DailyTasksScreenState extends ConsumerState<DailyTasksScreen> {
           ),
         ),
         // Refresh
-        IconButton(
+        DataRefreshButton(
           icon: const Icon(Icons.refresh, color: Colors.white),
           tooltip: 'Refresh',
-          onPressed: () => ref.read(dailyTasksProvider.notifier).loadTasks(),
+          onPressed: () => reloadState(ref, dailyTasksProvider, ref.read(dailyTasksProvider.notifier).loadTasks()),
         ),
         const SizedBox(width: 4),
       ],

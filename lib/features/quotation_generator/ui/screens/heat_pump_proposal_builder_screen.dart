@@ -49,6 +49,7 @@ class _HeatPumpProposalBuilderScreenState
   QgProposalDraft? _draft;
   bool _isSaving = false;
   bool _isRestoredFromDraft = false;
+  bool _needsCloudSave = false;
   bool _sourceQuotationChanged = false;
 
   List<String> _materialOptions = ['GI', 'MS', 'Enamel', 'SS'];
@@ -108,6 +109,7 @@ class _HeatPumpProposalBuilderScreenState
         dealItem = await repo.getDealQuotationById(widget.quotationId);
       }
 
+      if (!mounted) return;
       if (dealItem == null) {
         setState(() {
           _isLoading = false;
@@ -138,43 +140,51 @@ class _HeatPumpProposalBuilderScreenState
       _dealQuotation = dealItem;
 
       // 2. Check for local Hive draft
-      final savedDraft = await QgDraftsService.loadDraft(widget.quotationId);
+      final savedDraft = await QgDraftsService.loadDraft(
+        widget.quotationId,
+        onLocalDraft: () => _needsCloudSave = true,
+      );
+      if (!mounted) return;
 
       if (savedDraft != null) {
         final settings = ref.read(quotationSettingsProvider).valueOrNull ??
             await ref.read(quotationRepositoryProvider).getSettings();
         final freshDraft =
             QgProposalDraft.fromDealQuotation(dealItem, settings: settings);
-        if (savedDraft.hpModel != freshDraft.hpModel ||
-            savedDraft.hpKw != freshDraft.hpKw ||
-            savedDraft.hpSpecs['Heat Pump Model'] != freshDraft.hpModel ||
-            dealItem.updatedAt.isAfter(savedDraft.quotationUpdatedAt) ||
-            savedDraft.tankMaterial != freshDraft.tankMaterial ||
-            savedDraft.tankShellThickness != freshDraft.tankShellThickness ||
-            savedDraft.tankDishThickness != freshDraft.tankDishThickness ||
-            savedDraft.tankInsulation != freshDraft.tankInsulation ||
-            savedDraft.tankCapacityLitres != freshDraft.tankCapacityLitres ||
-            savedDraft.isTankPressurized != freshDraft.isTankPressurized) {
+        final pricesChanged = savedDraft.subtotal != freshDraft.subtotal ||
+            savedDraft.grandTotal != freshDraft.grandTotal;
+        if (savedDraft.revision != freshDraft.revision) {
           _draft = freshDraft;
           _isRestoredFromDraft = false;
+          _needsCloudSave = true;
         } else {
           _draft = savedDraft;
-          _draft!.items = freshDraft.items;
-          _draft!.supplementaryItems = freshDraft.supplementaryItems;
-          _draft!.subtotal = freshDraft.subtotal;
-          _draft!.supplementarySubtotal = freshDraft.supplementarySubtotal;
-          _draft!.cgstRate = freshDraft.cgstRate;
-          _draft!.sgstRate = freshDraft.sgstRate;
-          _draft!.igstRate = freshDraft.igstRate;
-          _draft!.cgstAmount = freshDraft.cgstAmount;
-          _draft!.sgstAmount = freshDraft.sgstAmount;
-          _draft!.igstAmount = freshDraft.igstAmount;
-          _draft!.grandTotal = freshDraft.grandTotal;
+          // Keep edits and manually resolved items when simply reopening a draft.
+          if (pricesChanged) {
+            _draft!.items = freshDraft.items;
+            _draft!.supplementaryItems = freshDraft.supplementaryItems;
+            _draft!.subtotal = freshDraft.subtotal;
+            _draft!.supplementarySubtotal = freshDraft.supplementarySubtotal;
+            _draft!.cgstRate = freshDraft.cgstRate;
+            _draft!.sgstRate = freshDraft.sgstRate;
+            _draft!.igstRate = freshDraft.igstRate;
+            _draft!.cgstAmount = freshDraft.cgstAmount;
+            _draft!.sgstAmount = freshDraft.sgstAmount;
+            _draft!.igstAmount = freshDraft.igstAmount;
+            _draft!.grandTotal = freshDraft.grandTotal;
+          }
           _isRestoredFromDraft = true;
         }
 
         // Check if source quotation in CRM has been updated since the draft was created
-        if (dealItem.updatedAt.isAfter(savedDraft.quotationUpdatedAt)) {
+        if (dealItem.updatedAt.isAfter(savedDraft.quotationUpdatedAt) &&
+            (pricesChanged ||
+                dealItem.revision != savedDraft.revision ||
+                savedDraft.hpModel != freshDraft.hpModel ||
+                savedDraft.hpKw != freshDraft.hpKw ||
+                savedDraft.tankMaterial != freshDraft.tankMaterial ||
+                savedDraft.tankCapacityLitres != freshDraft.tankCapacityLitres ||
+                savedDraft.isTankPressurized != freshDraft.isTankPressurized)) {
           _sourceQuotationChanged = true;
         }
       } else {
@@ -195,14 +205,16 @@ class _HeatPumpProposalBuilderScreenState
           _draft!.specsCopiedFrom = specMatch.specsCopiedFrom;
         }
 
-        // Save initial draft
-        await QgDraftsService.saveDraft(_draft!);
+        // Opening a quotation is read-only. Persist it on an explicit save.
+        _needsCloudSave = true;
       }
 
+      if (!mounted) return;
       setState(() {
         _isLoading = false;
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _isLoading = false;
         _errorMessage = 'Error loading proposal: $e';
@@ -211,8 +223,10 @@ class _HeatPumpProposalBuilderScreenState
   }
 
   bool _hasUnsavedChanges = false;
+  int _editVersion = 0;
 
   void _markChanged() {
+    _editVersion++;
     if (!_hasUnsavedChanges && mounted) {
       setState(() => _hasUnsavedChanges = true);
     }
@@ -223,23 +237,29 @@ class _HeatPumpProposalBuilderScreenState
     _markChanged();
   }
 
-  Future<void> _saveDraft({bool showSnackbar = true}) async {
-    if (_draft == null) return;
+  Future<bool> _saveDraft({bool showSnackbar = true}) async {
+    if (_draft == null || _isSaving) return false;
+    final version = _editVersion;
     setState(() => _isSaving = true);
     try {
-      await QgDraftsService.saveDraft(_draft!);
+      final synced = await QgDraftsService.saveDraft(_draft!);
+      if (!mounted || version != _editVersion) return false;
       _hasUnsavedChanges = false;
-      if (showSnackbar && mounted) {
+      _needsCloudSave = !synced;
+      if (showSnackbar || !synced) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('✓ Heat Pump proposal draft saved successfully'),
-            backgroundColor: AppColors.success,
-            duration: Duration(seconds: 2),
+          SnackBar(
+            content: Text(synced
+                ? 'Heat Pump proposal draft saved successfully'
+                : 'Saved on this device only. Check your connection and save again to sync.'),
+            backgroundColor: synced ? AppColors.success : AppColors.warning,
+            duration: Duration(seconds: synced ? 2 : 5),
           ),
         );
       }
+      return true;
     } catch (e) {
-      if (showSnackbar && mounted) {
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Save error: $e'),
@@ -247,6 +267,7 @@ class _HeatPumpProposalBuilderScreenState
           ),
         );
       }
+      return false;
     } finally {
       if (mounted) setState(() => _isSaving = false);
     }
@@ -263,7 +284,7 @@ class _HeatPumpProposalBuilderScreenState
           children: [
             Icon(Icons.warning_amber_rounded, color: AppColors.warning),
             SizedBox(width: 8),
-            Text('Unsaved Changes'),
+            Expanded(child: Text('Unsaved Changes')),
           ],
         ),
         content: const Text(
@@ -290,8 +311,7 @@ class _HeatPumpProposalBuilderScreenState
     );
 
     if (result == 'save') {
-      await _saveDraft(showSnackbar: false);
-      return true;
+      return _saveDraft(showSnackbar: false);
     } else if (result == 'discard') {
       return true;
     }
@@ -321,7 +341,7 @@ class _HeatPumpProposalBuilderScreenState
     );
 
     if (confirm == true && _dealQuotation != null) {
-      await QgDraftsService.deleteDraft(widget.quotationId);
+      // Prepare the replacement before changing either saved copy.
       final supabase = ref.read(supabaseClientProvider);
       final catalogService = QgCatalogService(supabase);
 
@@ -337,15 +357,15 @@ class _HeatPumpProposalBuilderScreenState
         freshDraft.specsCopiedFrom = specMatch.specsCopiedFrom;
       }
 
-      await QgDraftsService.saveDraft(freshDraft);
-
+      if (!mounted) return;
       setState(() {
         _draft = freshDraft;
+        _hasUnsavedChanges = true;
         _isRestoredFromDraft = false;
         _sourceQuotationChanged = false;
       });
 
-      if (mounted) {
+      if (await _saveDraft(showSnackbar: false) && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
               content: Text('Proposal reset to CRM deal quotation values.')),
@@ -442,7 +462,7 @@ class _HeatPumpProposalBuilderScreenState
                   ),
                 ),
               )
-            else if (_hasUnsavedChanges)
+            else if (_hasUnsavedChanges || _needsCloudSave)
               TextButton.icon(
                 icon: const Icon(Icons.save_outlined,
                     size: 16, color: Colors.white),
@@ -472,7 +492,7 @@ class _HeatPumpProposalBuilderScreenState
             IconButton(
               tooltip: 'Reset to Deal Quotation',
               icon: const Icon(Icons.restore),
-              onPressed: _resetToDealQuotation,
+              onPressed: _isSaving ? null : _resetToDealQuotation,
             ),
           ],
         ),
@@ -915,17 +935,19 @@ class _HeatPumpProposalBuilderScreenState
 
     for (final it in draft.items) {
       if (it.type == ParsedItemType.heatPump && it.hpKw != null) {
-        foundHp = true;
-        if (it.hpKw! > highestKw || !foundHp) {
+        if (!foundHp || it.hpKw! > highestKw) {
+          foundHp = true;
           highestKw = it.hpKw!;
           derivedHpModel = it.hpModel ?? 'IZ-${it.hpKw}C';
         }
       }
     }
 
-    draft.hpKw = highestKw;
-    draft.hpModel = derivedHpModel;
-    draft.specCategoryId = QgCatalogService.resolveCategory(hpKw: highestKw).id;
+    if (foundHp) {
+      draft.hpKw = highestKw;
+      draft.hpModel = derivedHpModel;
+      draft.specCategoryId = QgCatalogService.resolveCategory(hpKw: highestKw).id;
+    }
 
     // Check tank lines
     for (final it in draft.items) {
@@ -1023,22 +1045,7 @@ class _HeatPumpProposalBuilderScreenState
                     setState(() {
                       final chosen = set.first;
                       draft.supplementaryItems[index]['type'] = chosen;
-                      if (chosen == 'Included') {
-                        draft.supplementaryItems[index]['rate'] = 0.0;
-                        if (((draft.supplementaryItems[index]['qty'] as num?)
-                                    ?.toInt() ??
-                                0) <=
-                            0) {
-                          draft.supplementaryItems[index]['qty'] = 1;
-                        }
-                      } else {
-                        if (((draft.supplementaryItems[index]['qty'] as num?)
-                                    ?.toInt() ??
-                                0) <=
-                            0) {
-                          draft.supplementaryItems[index]['qty'] = 1;
-                        }
-                      }
+                      if (qty <= 0) draft.supplementaryItems[index]['qty'] = 1;
                       _recalculateSupplementarySubtotal(draft);
                     });
                     _triggerAutoSave();

@@ -863,7 +863,7 @@ class CustomerDetailScreen extends ConsumerWidget {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  'Select Customer Profile',
+                                  'Select customer profile',
                                   style: Theme.of(sheetContext)
                                       .textTheme
                                       .titleMedium

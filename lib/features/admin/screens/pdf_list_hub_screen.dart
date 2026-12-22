@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:salesapp/core/widgets/data_refresh_button.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -1479,10 +1480,13 @@ class _PdfCategoryListScreenState extends ConsumerState<PdfCategoryListScreen> {
         backgroundColor: const Color(0xFF1E293B),
         elevation: 0,
         actions: [
-          IconButton(
+          DataRefreshButton(
             icon: const Icon(Icons.refresh, color: Colors.white),
             tooltip: 'Refresh',
-            onPressed: _fetchCategoryDocuments,
+            onPressed: () async {
+              await _fetchCategoryDocuments();
+              if (_errorMessage != null) throw StateError('Load failed');
+            },
           ),
         ],
       ),

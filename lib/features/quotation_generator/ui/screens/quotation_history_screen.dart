@@ -1,6 +1,7 @@
 // lib/features/quotation_generator/ui/screens/quotation_history_screen.dart
 
 import 'dart:async';
+import 'package:salesapp/core/widgets/data_refresh_button.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -121,10 +122,10 @@ class _QuotationHistoryScreenState extends ConsumerState<QuotationHistoryScreen>
             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
           ),
           actions: [
-            IconButton(
+            DataRefreshButton(
               icon: const Icon(Icons.refresh),
               tooltip: 'Sync Deals',
-              onPressed: _refresh,
+              onPressed: () => _refresh(),
             ),
           ],
           backgroundColor: AppColors.navBarColor,
@@ -410,7 +411,7 @@ class _QuotationHistoryScreenState extends ConsumerState<QuotationHistoryScreen>
             // Quotations List
             Expanded(
               child: RefreshIndicator(
-                onRefresh: _refresh,
+                onRefresh: () => refreshWithFeedback(context, () => _refresh()),
                 child: filtered.isEmpty
                     ? ListView(
                         physics: const AlwaysScrollableScrollPhysics(),

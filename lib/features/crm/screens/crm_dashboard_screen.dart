@@ -1,6 +1,7 @@
 // lib/features/crm/screens/crm_dashboard_screen.dart
 
 import 'package:flutter/material.dart';
+import 'package:salesapp/core/widgets/data_refresh_button.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -49,11 +50,13 @@ class _CrmDashboardScreenState extends ConsumerState<CrmDashboardScreen> with Si
     setState(() => _isRefreshing = true);
     try {
       await Future.wait([
-        ref.read(prospectsProvider.notifier).load(refresh: false),
-        ref.read(leadsProvider.notifier).load(refresh: false),
+        reloadState(ref, prospectsProvider, ref.read(prospectsProvider.notifier).load(refresh: true)),
+        reloadState(ref, leadsProvider, ref.read(leadsProvider.notifier).load(refresh: true)),
         ref.read(crmSourcesProvider.notifier).load(refresh: false),
       ]);
+      if (!mounted) return;
       ref.invalidate(crmLeaderboardProvider);
+      await ref.read(crmLeaderboardProvider.future);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -71,6 +74,11 @@ class _CrmDashboardScreenState extends ConsumerState<CrmDashboardScreen> with Si
         );
       }
     } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not refresh. Please try again.')),
+        );
+      }
     } finally {
       if (mounted) setState(() => _isRefreshing = false);
     }
@@ -964,7 +972,7 @@ class _CrmDashboardScreenState extends ConsumerState<CrmDashboardScreen> with Si
     final leaderboardAsync = ref.watch(crmLeaderboardProvider);
 
     return RefreshIndicator(
-      onRefresh: () async => ref.invalidate(crmLeaderboardProvider),
+      onRefresh: () => refreshWithFeedback(context, () => ref.refresh(crmLeaderboardProvider.future)),
       child: leaderboardAsync.when(
         data: (entries) {
           if (entries.isEmpty) {

@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'package:salesapp/core/widgets/data_refresh_button.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
@@ -108,10 +109,10 @@ class _InvoiceListScreenState extends ConsumerState<InvoiceListScreen> {
         elevation: 0,
         automaticallyImplyLeading: false,
         actions: [
-          IconButton(
+          DataRefreshButton(
             icon: const Icon(Icons.refresh, color: Colors.white, size: 22),
             tooltip: 'Refresh Invoices',
-            onPressed: () => ref.invalidate(invoicesProvider),
+            onPressed: () => ref.refresh(invoicesProvider.future),
           ),
           const SizedBox(width: 8),
         ],
@@ -137,9 +138,7 @@ class _InvoiceListScreenState extends ConsumerState<InvoiceListScreen> {
 
           return RefreshIndicator(
             color: AppColors.accent,
-            onRefresh: () async {
-              ref.invalidate(invoicesProvider);
-            },
+            onRefresh: () => refreshWithFeedback(context, () => ref.refresh(invoicesProvider.future)),
             child: CustomScrollView(
               physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
               slivers: [

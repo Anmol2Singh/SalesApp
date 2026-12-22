@@ -15,7 +15,10 @@ class InstallationsNotifier extends StateNotifier<List<Installation>> {
     _loadFromDatabase();
   }
 
-  Future<void> _loadFromDatabase({bool refresh = false}) async {
+  int _loadVersion = 0;
+  Future<void> _loadFromDatabase({bool refresh = false, bool throwOnError = false}) async {
+    if (!mounted) return;
+    final version = ++_loadVersion;
     ref.read(installationsLoadingProvider.notifier).state = true;
 
     try {
@@ -27,17 +30,20 @@ class InstallationsNotifier extends StateNotifier<List<Installation>> {
       final dbInstallations =
           (response as List).map((json) => Installation.fromJson(json)).toList();
 
-      if (!mounted) return;
+      if (!mounted || version != _loadVersion) return;
       state = dbInstallations;
     } catch (e) {
+      if (throwOnError) rethrow;
       debugPrint('Error loading installations from Supabase: $e');
     } finally {
-      if (mounted) ref.read(installationsLoadingProvider.notifier).state = false;
+      if (mounted && version == _loadVersion) {
+        ref.read(installationsLoadingProvider.notifier).state = false;
+      }
     }
   }
 
-  Future<void> load({bool refresh = false}) async {
-    await _loadFromDatabase(refresh: refresh);
+  Future<void> load({bool refresh = false, bool throwOnError = false}) async {
+    await _loadFromDatabase(refresh: refresh, throwOnError: throwOnError);
   }
 
   Future<void> addInstallation(Installation installation) async {

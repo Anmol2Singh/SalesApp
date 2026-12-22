@@ -40,8 +40,18 @@ class _IzyheatAppState extends ConsumerState<IzyheatApp>
     };
     // Re-request Android 13+ notification permission once the Activity is attached
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       NotificationService.requestPermissions();
+      _syncPendingChanges();
     });
+  }
+
+  void _syncPendingChanges() {
+    if (!mounted || !ref.read(isOnlineProvider)) return;
+    final profile = ref.read(currentProfileProvider);
+    if (profile == null || profile.primaryRole == UserRole.customer) return;
+    final queue = ref.read(offlineQueueProvider);
+    if (queue.hasPendingSync) queue.processQueue();
   }
 
   @override
@@ -54,6 +64,7 @@ class _IzyheatAppState extends ConsumerState<IzyheatApp>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      _syncPendingChanges();
       ref.read(appUpdateProvider.notifier).onAppResumed();
       final profile = ref.read(currentProfileProvider);
       if (profile != null && profile.id.isNotEmpty) {
@@ -92,7 +103,7 @@ class _IzyheatAppState extends ConsumerState<IzyheatApp>
     // Automatically flush queue when online status is restored
     ref.listen<bool>(isOnlineProvider, (previous, next) {
       if (next == true) {
-        ref.read(offlineQueueProvider).processQueue(ref);
+        _syncPendingChanges();
         ref.read(appUpdateProvider.notifier).checkForUpdate();
         if (profile != null && profile.id.isNotEmpty) {
           NotificationService.registerDeviceToken(
@@ -106,6 +117,9 @@ class _IzyheatAppState extends ConsumerState<IzyheatApp>
     // Reset and invalidate cached catalog settings & CRM providers on login / logout / role change
     ref.listen<Profile?>(currentProfileProvider, (previous, next) {
       if (previous?.id != next?.id || previous?.primaryRole != next?.primaryRole) {
+        if (next != null) {
+          WidgetsBinding.instance.addPostFrameCallback((_) => _syncPendingChanges());
+        }
         CatalogRepository.clearCache();
         try {
           ref.read(quotationRepositoryProvider).clearCache();

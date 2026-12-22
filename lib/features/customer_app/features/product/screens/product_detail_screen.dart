@@ -1115,26 +1115,10 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
   }
 
   Future<void> _renewAmc(Product product) async {
-    setState(() => _isRenewing = true);
-    try {
-      await ref.read(customerRepositoryProvider).renewAmc(product.productId);
-      ref.invalidate(productsProvider); // Refresh list
-      if (mounted) {
-        ToastService.show(
-          context,
-          'AMC Contract Renewed Successfully!',
-          type: ToastType.success,
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ToastService.show(context, e.toString(), type: ToastType.error);
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _isRenewing = false);
-      }
-    }
+    await context.push('/amc_avail?productId=${product.productId}&mode=extend');
+    if (!mounted) return;
+    ref.invalidate(productsProvider);
+    ref.invalidate(productDetailProvider(product.productId));
   }
 
   Future<void> _requestAmc(Product product) async {
@@ -1709,7 +1693,9 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
                                       : '1 Year Duration • Active Protection')
                                   : (product.amcStatus == 'expired'
                                       ? 'Contract Expired'
-                                      : 'Not Subscribed'),
+                                      : product.amcStatus == 'pending'
+                                          ? 'Activation pending'
+                                          : 'Not Subscribed'),
                               style: TextStyle(
                                 fontFamily: 'Inter',
                                 fontSize: 11.5,

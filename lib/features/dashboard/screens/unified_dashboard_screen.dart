@@ -1,6 +1,8 @@
 // lib/features/dashboard/screens/unified_dashboard_screen.dart
 
 import 'dart:math';
+import 'package:salesapp/core/widgets/data_refresh_button.dart';
+import '../../attendance/providers/attendance_providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -318,12 +320,7 @@ class UnifiedDashboardScreen extends ConsumerWidget {
           isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
       body: RefreshIndicator(
         color: AppColors.primary,
-        onRefresh: () async {
-          ref.invalidate(dashboardStatsProvider);
-          ref.invalidate(unifiedDashboardDataProvider);
-          ref.read(leadsProvider.notifier).load(refresh: true);
-          ref.read(prospectsProvider.notifier).load(refresh: true);
-        },
+        onRefresh: () => refreshWithFeedback(context, () => _reloadPage(ref)),
         child: CustomScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
@@ -495,15 +492,10 @@ class UnifiedDashboardScreen extends ConsumerWidget {
             ),
               actions: [
                 const DashboardSwitcherButton(),
-                IconButton(
+                DataRefreshButton(
                   icon: const Icon(Icons.refresh, color: Colors.white),
                   tooltip: 'Refresh',
-                  onPressed: () {
-                    ref.invalidate(dashboardStatsProvider);
-                    ref.invalidate(unifiedDashboardDataProvider);
-                    ref.read(leadsProvider.notifier).load(refresh: true);
-                    ref.read(prospectsProvider.notifier).load(refresh: true);
-                  },
+                  onPressed: () => _reloadPage(ref),
                 ),
                 IconButton(
                   icon: const Icon(Icons.logout, color: Colors.white),
@@ -1014,6 +1006,13 @@ class _UnifiedQuickActionsGrid extends ConsumerWidget {
               color: const Color(0xFF4F46E5),
               onTap: () => context.push(AppRoutes.assignedWork),
             ),
+            if (ref.watch(attendanceAllowedProvider))
+              _QuickActionBtn(
+                label: 'Attendance',
+                icon: Icons.punch_clock_outlined,
+                color: const Color(0xFF0D9488),
+                onTap: () => context.push(AppRoutes.attendanceDashboard),
+              ),
           ],
         ),
         _QuickActionCategory(
@@ -1116,6 +1115,13 @@ class _UnifiedQuickActionsGrid extends ConsumerWidget {
               color: const Color(0xFF4F46E5),
               onTap: () => context.push(AppRoutes.assignedWork),
             ),
+            if (ref.watch(attendanceAllowedProvider))
+              _QuickActionBtn(
+                label: 'Attendance',
+                icon: Icons.punch_clock_outlined,
+                color: const Color(0xFF0D9488),
+                onTap: () => context.push(AppRoutes.attendanceDashboard),
+              ),
             _QuickActionBtn(
               label: 'Daily Tasks',
               icon: Icons.fact_check_outlined,
@@ -1494,4 +1500,15 @@ class _UnifiedRecentPipelineTile extends StatelessWidget {
       ),
     );
   }
+}
+
+Future<void> _reloadPage(WidgetRef ref) async {
+  await Future.wait<void>([
+    ref.refresh(dashboardStatsProvider.future),
+    ref.refresh(unifiedDashboardDataProvider.future),
+    reloadState(ref, pipelinesNotifierProvider, ref.read(pipelinesNotifierProvider.notifier).refresh()),
+    reloadState(ref, leadsProvider, ref.read(leadsProvider.notifier).load(refresh: true)),
+    reloadState(ref, prospectsProvider, ref.read(prospectsProvider.notifier).load(refresh: true)),
+    reloadState(ref, dailyTasksProvider, ref.read(dailyTasksProvider.notifier).loadTasks()),
+  ]);
 }

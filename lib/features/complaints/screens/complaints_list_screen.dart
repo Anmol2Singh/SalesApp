@@ -1,6 +1,7 @@
 // lib/features/complaints/screens/complaints_list_screen.dart
 
 import 'package:flutter/material.dart';
+import 'package:salesapp/core/widgets/data_refresh_button.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/theme/app_theme.dart';
@@ -114,10 +115,10 @@ class _ComplaintsListScreenState extends ConsumerState<ComplaintsListScreen>
               ExcelService.exportComplaints(context, complaints);
             },
           ),
-          IconButton(
+          DataRefreshButton(
             icon: const Icon(Icons.refresh, color: Colors.white),
             tooltip: 'Refresh',
-            onPressed: () => ref.read(complaintsProvider.notifier).load(refresh: true),
+            onPressed: () => ref.read(complaintsProvider.notifier).load(refresh: true, throwOnError: true),
           ),
         ],
         bottom: TabBar(

@@ -27,13 +27,14 @@ class QgBoomBarrierDraftsService {
   static Future<void> saveDraft(BoomBarrierProposalDraft draft) async {
     try {
       final box = await _getBox();
-      if (box == null) return;
+      if (box == null) throw StateError('Local draft storage is unavailable.');
       final key = 'qg_bb_draft_${draft.quotationId}';
       draft.draftUpdatedAt = DateTime.now();
       await box.put(key, draft.toJson());
       debugPrint('QgBoomBarrierDraftsService: Saved local draft for quotation ${draft.quotationId}');
     } catch (e) {
       debugPrint('QgBoomBarrierDraftsService.saveDraft error: $e');
+      rethrow;
     }
   }
 
@@ -51,7 +52,7 @@ class QgBoomBarrierDraftsService {
       return null;
     } catch (e) {
       debugPrint('QgBoomBarrierDraftsService.loadDraft error: $e');
-      return null;
+      rethrow;
     }
   }
 

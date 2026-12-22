@@ -29,6 +29,7 @@ class CustomersNotifier extends StateNotifier<AsyncValue<List<Customer>>> {
   String get productFilter => _productFilter;
 
   bool _isLoading = false;
+  int _requestVersion = 0;
 
   CustomersNotifier(this._supabase, this._userId, this._isAdmin)
       : super(const AsyncValue.loading()) {
@@ -36,16 +37,17 @@ class CustomersNotifier extends StateNotifier<AsyncValue<List<Customer>>> {
   }
 
   Future<void> load({bool refresh = false, bool isSearch = false}) async {
-    if (_isLoading) return;
-    if (refresh) {
-      _page = 0;
-      _hasMore = true;
-      if (!isSearch && (state.valueOrNull == null || state.valueOrNull!.isEmpty)) {
-        state = const AsyncValue.loading();
-      }
+    if (!mounted || (!refresh && (_isLoading || !_hasMore))) return;
+    final version = ++_requestVersion;
+    bool isCurrent() => mounted && version == _requestVersion;
+    final search = _searchQuery.toLowerCase();
+    final filter = _filterBy;
+    final product = _productFilter;
+    final alphabetical = _sortBy == 'alphabetical';
+    final page = refresh ? 0 : _page;
+    if (refresh && !isSearch && (state.valueOrNull?.isEmpty ?? true)) {
+      state = const AsyncValue.loading();
     }
-
-    if (!_hasMore && !refresh) return;
 
     const supabaseUrl = AppConfig.supabaseUrl;
     if (supabaseUrl.contains('your-project-ref')) {
@@ -58,184 +60,174 @@ class CustomersNotifier extends StateNotifier<AsyncValue<List<Customer>>> {
 
     _isLoading = true;
     try {
-      if (_page == 0 || refresh) {
-        try {
-          var countQuery = _supabase.from('customers').select('id').isFilter('parent_customer_id', null);
-          if (_filterBy == 'archived') {
-            countQuery = countQuery.not('deleted_at', 'is', null);
-          } else {
-            countQuery = countQuery.isFilter('deleted_at', null);
-          }
-          if (!_isAdmin && _userId != null) {
-            countQuery = countQuery.or('created_by.eq.$_userId,assigned_to.eq.$_userId');
-          }
-          _totalCount = (await countQuery.count(CountOption.exact)).count;
-        } catch (_) {}
-      }
+      final pipelines = filter == 'active_deal' || product.isNotEmpty
+          ? 'sales_pipelines!inner'
+          : 'sales_pipelines';
+      final products = product.isEmpty ? 'products' : 'products!inner';
+      final relations =
+          '$pipelines(id, product_id, current_step, status, created_at, $products(name))'
+          "${filter == 'active_amc' ? ', amc_contracts!inner(id, status, amc_number)' : ''}";
 
-      final from = _page * _pageSize;
-      final to = from + _pageSize - 1;
-
-      String selectStr = '*, profiles(full_name), sales_pipelines(id, product_id, current_step, status, created_at, products(name))';
-      if (_filterBy == 'active_deal') {
-        selectStr = '*, profiles(full_name), sales_pipelines!inner(id, product_id, current_step, status, created_at, products(name))';
-      } else if (_filterBy == 'active_amc') {
-        selectStr = '*, profiles(full_name), amc_contracts!inner(id, status, amc_number), sales_pipelines(id, product_id, current_step, status, created_at, products(name))';
-      }
-
-      dynamic response;
-      try {
-        var query = _supabase.from('customers').select(selectStr).isFilter('parent_customer_id', null);
-        if (_filterBy == 'archived') {
-          query = query.not('deleted_at', 'is', null);
-        } else {
-          query = query.isFilter('deleted_at', null);
-          if (_filterBy == 'active_deal') {
-            query = query.eq('sales_pipelines.status', 'in_progress');
-          } else if (_filterBy == 'active_amc') {
-            query = query.eq('amc_contracts.status', 'active');
-          }
+      // Apply filters before pagination so matches on later pages aren't lost.
+      Future<PostgrestResponse<List<Map<String, dynamic>>>> fetch(
+        String columns,
+        int from,
+        int size,
+      ) {
+        var query = _supabase
+            .from('customers')
+            .select(columns)
+            .isFilter('parent_customer_id', null);
+        query = filter == 'archived'
+            ? query.not('deleted_at', 'is', null)
+            : query.isFilter('deleted_at', null);
+        if (filter == 'active_deal') {
+          query = query.eq('sales_pipelines.status', 'in_progress');
+        } else if (filter == 'active_amc') {
+          query = query.eq('amc_contracts.status', 'active');
         }
-
-        // Non-admins see customers created by them OR assigned to them
+        if (product.isNotEmpty) {
+          query = query.eq('sales_pipelines.products.name', product);
+        }
         if (!_isAdmin && _userId != null) {
           query = query.or('created_by.eq.$_userId,assigned_to.eq.$_userId');
         }
-
-        if (_searchQuery.isEmpty) {
-          response = await query.order('created_at', ascending: false).range(from, to);
-        } else {
-          response = await query.order('created_at', ascending: false);
-        }
-      } catch (e) {
-        // Fallback: simple select without relations if schema variance occurs
-        var fallbackQuery = _supabase.from('customers').select('*').isFilter('parent_customer_id', null);
-        if (_filterBy == 'archived') {
-          fallbackQuery = fallbackQuery.not('deleted_at', 'is', null);
-        } else {
-          fallbackQuery = fallbackQuery.isFilter('deleted_at', null);
-        }
-        
-        if (!_isAdmin && _userId != null) {
-          fallbackQuery = fallbackQuery.or('created_by.eq.$_userId,assigned_to.eq.$_userId');
-        }
-
-        if (_searchQuery.isEmpty) {
-          response = await fallbackQuery.order('created_at', ascending: false).range(from, to);
-        } else {
-          response = await fallbackQuery.order('created_at', ascending: false);
-        }
-      }
-      
-      var customers = (response as List<dynamic>)
-          .map((json) => Customer.fromJson(json as Map<String, dynamic>))
-          .toList();
-
-      // In-memory filter safety
-      if (_filterBy == 'archived') {
-        customers = customers.where((c) => c.deletedAt != null).toList();
-      } else if (_filterBy == 'active_deal') {
-        customers = customers.where((c) {
-          final p = c.pipelines;
-          return p != null && p.isNotEmpty && p.any((pipe) => pipe.status != PipelineStatus.completed);
-        }).toList();
+        return query
+            .order(alphabetical ? 'customer_name' : 'created_at',
+                ascending: alphabetical)
+            .order('id', ascending: true)
+            .range(from, from + size - 1)
+            .count(CountOption.exact);
       }
 
-      if (_productFilter.isNotEmpty) {
-        final pf = _productFilter.toLowerCase();
-        customers = customers.where((c) {
-          final p = c.pipelines;
-          return p != null && p.any((pipe) => pipe.productName.toLowerCase().contains(pf));
-        }).toList();
-      }
+      final rows = <Map<String, dynamic>>[];
+      final size = search.isEmpty ? _pageSize : 250;
+      var offset = search.isEmpty ? page * _pageSize : 0;
+      var columns =
+          '*, profiles!customers_created_by_fkey(full_name), $relations';
+      var total = 0;
+      do {
+        PostgrestResponse<List<Map<String, dynamic>>> response;
+        try {
+          response = await fetch(columns, offset, size);
+        } on PostgrestException catch (e) {
+          // Older schemas can lack the profile join. Keep the active filters.
+          if (e.code != 'PGRST200' && e.code != 'PGRST201') rethrow;
+          columns = '*, $relations';
+          try {
+            response = await fetch(columns, offset, size);
+          } on PostgrestException {
+            if (product.isNotEmpty ||
+                filter == 'active_deal' ||
+                filter == 'active_amc') rethrow;
+            columns = '*';
+            response = await fetch(columns, offset, size);
+          }
+        }
+        if (!isCurrent()) return;
+        total = response.count;
+        rows.addAll(response.data);
+        if (response.data.isEmpty) break;
+        offset += response.data.length;
+      } while (search.isNotEmpty && offset < total);
+      var customers = rows.map(Customer.fromJson).toList();
 
-      if (_searchQuery.isNotEmpty) {
-        final q = _searchQuery.toLowerCase();
+      if (search.isNotEmpty) {
+        final q = search;
 
         // Also match child/firm profiles so searching a profile surfaces its parent customer
         final Set<String> matchedParentIds = {};
         try {
-          var subQuery = _supabase
-              .from('customers')
-              .select('parent_customer_id, company_name, contact_person, phone, email, address')
-              .not('parent_customer_id', 'is', null)
-              .isFilter('deleted_at', null);
-          final subRes = await subQuery;
-          for (final raw in (subRes as List<dynamic>)) {
-            final map = raw as Map<String, dynamic>;
-            final pid = map['parent_customer_id']?.toString();
-            if (pid == null || pid.isEmpty) continue;
-            final name = (map['company_name']?.toString() ?? '').toLowerCase();
-            final contact = (map['contact_person']?.toString() ?? '').toLowerCase();
-            final phone = (map['phone']?.toString() ?? '').toLowerCase();
-            final email = (map['email']?.toString() ?? '').toLowerCase();
-            final addr = (map['address']?.toString() ?? '').toLowerCase();
-            if (name.contains(q) ||
-                contact.contains(q) ||
-                phone.contains(q) ||
-                email.contains(q) ||
-                addr.contains(q)) {
-              matchedParentIds.add(pid);
+          const batchSize = 250;
+          for (var start = 0;; start += batchSize) {
+            final subRes = await _supabase
+                .from('customers')
+                .select(
+                    'parent_customer_id, customer_name, company_name, contact_person, phone, email, address')
+                .not('parent_customer_id', 'is', null)
+                .isFilter('deleted_at', null)
+                .order('id', ascending: true)
+                .range(start, start + batchSize - 1);
+            if (!isCurrent()) return;
+            for (final map in subRes) {
+              final pid = map['parent_customer_id']?.toString();
+              if (pid == null || pid.isEmpty) continue;
+              final name =
+                  (map['company_name']?.toString() ?? '').toLowerCase();
+              final contact =
+                  (map['contact_person']?.toString() ?? '').toLowerCase();
+              final phone = (map['phone']?.toString() ?? '').toLowerCase();
+              final email = (map['email']?.toString() ?? '').toLowerCase();
+              final addr = (map['address']?.toString() ?? '').toLowerCase();
+              if ((map['customer_name']?.toString().toLowerCase().contains(q) ??
+                      false) ||
+                  name.contains(q) ||
+                  contact.contains(q) ||
+                  phone.contains(q) ||
+                  email.contains(q) ||
+                  addr.contains(q)) {
+                matchedParentIds.add(pid);
+              }
             }
+            if (subRes.length < batchSize) break;
           }
         } catch (_) {}
 
         customers = customers.where((c) {
-          final matchName = c.companyName.toLowerCase().contains(q) || (c.contactPerson?.toLowerCase().contains(q) ?? false);
+          final matchName = c.companyName.toLowerCase().contains(q) ||
+              (c.contactPerson?.toLowerCase().contains(q) ?? false);
           final matchPhone = c.phone?.toLowerCase().contains(q) ?? false;
           final matchEmail = c.email?.toLowerCase().contains(q) ?? false;
           final matchAddress = c.address?.toLowerCase().contains(q) ?? false;
-          final matchSalesman = c.salesmanName?.toLowerCase().contains(q) ?? false;
-          final matchProduct = c.pipelines?.any((p) => p.productName.toLowerCase().contains(q)) ?? false;
+          final matchSalesman =
+              c.salesmanName?.toLowerCase().contains(q) ?? false;
+          final matchProduct = c.pipelines
+                  ?.any((p) => p.productName.toLowerCase().contains(q)) ??
+              false;
           final matchProfile = matchedParentIds.contains(c.id);
-          return matchName || matchPhone || matchEmail || matchAddress || matchSalesman || matchProduct || matchProfile;
+          return matchName ||
+              matchPhone ||
+              matchEmail ||
+              matchAddress ||
+              matchSalesman ||
+              matchProduct ||
+              matchProfile;
         }).toList();
-        
-        _hasMore = false; // Disable pagination when searching globally
-      } else {
-        if (customers.length < _pageSize) _hasMore = false;
+
+        total = customers.length;
       }
 
-      if (_totalCount == 0 && customers.isNotEmpty && _searchQuery.isEmpty) {
-        _totalCount = customers.length;
-      }
-
-      // Sort
-      if (_sortBy == 'alphabetical') {
-        customers.sort((a, b) => a.companyName.toLowerCase().compareTo(b.companyName.toLowerCase()));
-      } else {
-        customers.sort((a, b) => b.createdAt.compareTo(a.createdAt));
-      }
-      
-      _page++;
-
-      if (!mounted) return;
-      if (refresh || _page == 1) {
-        state = AsyncValue.data(customers);
-      } else {
-        state = AsyncValue.data([...state.value ?? [], ...customers]);
-      }
-      if (_searchQuery.isEmpty) {
-        _allCustomersCache = state.value ?? [];
-      }
+      if (!isCurrent()) return;
+      _totalCount = total;
+      _page = page + 1;
+      _hasMore = search.isEmpty && rows.isNotEmpty && offset < total;
+      final combined = <String, Customer>{
+        if (page > 0)
+          for (final c in state.valueOrNull ?? <Customer>[]) c.id: c,
+        for (final c in customers) c.id: c,
+      }.values.toList();
+      if (search.isEmpty) _allCustomersCache = combined;
+      state = AsyncValue.data(combined);
     } catch (e, st) {
-      if (mounted) state = AsyncValue.error(e, st);
+      if (isCurrent()) state = AsyncValue.error(e, st);
     } finally {
-      _isLoading = false;
+      if (isCurrent()) _isLoading = false;
     }
   }
 
   void search(String query) {
     _debounceTimer?.cancel();
     final cleanQuery = query.trim();
+    _requestVersion++;
+    _isLoading = false;
+    _hasMore = false;
 
     if (cleanQuery.isEmpty) {
       _searchQuery = '';
       if (_allCustomersCache.isNotEmpty) {
         state = AsyncValue.data(_allCustomersCache);
-      } else {
-        load(refresh: true, isSearch: true);
       }
+      load(refresh: true, isSearch: true);
       return;
     }
 
@@ -261,6 +253,7 @@ class CustomersNotifier extends StateNotifier<AsyncValue<List<Customer>>> {
             addr.contains(q);
       }).toList();
 
+      _totalCount = localMatches.length;
       state = AsyncValue.data(localMatches);
     }
 
@@ -276,7 +269,12 @@ class CustomersNotifier extends StateNotifier<AsyncValue<List<Customer>>> {
     super.dispose();
   }
 
-  Future<void> setFilterAndSort({required String filter, required String sort, String product = ''}) async {
+  Future<void> setFilterAndSort(
+      {required String filter,
+      required String sort,
+      String product = ''}) async {
+    _debounceTimer?.cancel();
+    _allCustomersCache = [];
     _filterBy = filter;
     _sortBy = sort;
     _productFilter = product;
@@ -656,12 +654,13 @@ final customersNotifierProvider =
   final allRoles = profile?.roles ?? [];
 
   // Elevated management roles always view all customers
-  final isElevated = ((profile?.roles.any((r) => r.isAdminEquivalent) == true) ?? false) ||
-      (profile?.roles.contains(UserRole.manager) ?? false) ||
-      (profile?.roles.contains(UserRole.salesHead) ?? false) ||
-      (profile?.primaryRole.isAdminEquivalent == true) ||
-      profile?.primaryRole == UserRole.manager ||
-      profile?.primaryRole == UserRole.salesHead;
+  final isElevated =
+      (profile?.roles.any((r) => r.isAdminEquivalent) ?? false) ||
+          (profile?.roles.contains(UserRole.manager) ?? false) ||
+          (profile?.roles.contains(UserRole.salesHead) ?? false) ||
+          (profile?.primaryRole.isAdminEquivalent == true) ||
+          profile?.primaryRole == UserRole.manager ||
+          profile?.primaryRole == UserRole.salesHead;
 
   // Pure service/installation/technician staff
   final isServiceOrTech = allRoles.contains(UserRole.serviceHead) ||
@@ -672,7 +671,8 @@ final customersNotifierProvider =
       profile?.primaryRole == UserRole.technician;
 
   // Has sales executive role
-  final hasSalesRole = allRoles.contains(UserRole.sales) || profile?.primaryRole == UserRole.sales;
+  final hasSalesRole = allRoles.contains(UserRole.sales) ||
+      profile?.primaryRole == UserRole.sales;
 
   // In customer list: show all customers only if elevated, OR if technician/service/installation staff without sales role.
   // If they have been allotted sales role along with, prevent showing all in customer list.
@@ -694,12 +694,13 @@ final serviceCustomersNotifierProvider =
   final profile = ref.watch(currentProfileProvider);
   final allRoles = profile?.roles ?? [];
 
-  final isElevated = ((profile?.roles.any((r) => r.isAdminEquivalent) == true) ?? false) ||
-      (profile?.roles.contains(UserRole.manager) ?? false) ||
-      (profile?.roles.contains(UserRole.salesHead) ?? false) ||
-      (profile?.primaryRole.isAdminEquivalent == true) ||
-      profile?.primaryRole == UserRole.manager ||
-      profile?.primaryRole == UserRole.salesHead;
+  final isElevated =
+      (profile?.roles.any((r) => r.isAdminEquivalent) ?? false) ||
+          (profile?.roles.contains(UserRole.manager) ?? false) ||
+          (profile?.roles.contains(UserRole.salesHead) ?? false) ||
+          (profile?.primaryRole.isAdminEquivalent == true) ||
+          profile?.primaryRole == UserRole.manager ||
+          profile?.primaryRole == UserRole.salesHead;
 
   final isServiceOrTech = allRoles.contains(UserRole.serviceHead) ||
       allRoles.contains(UserRole.installation) ||
@@ -716,7 +717,6 @@ final serviceCustomersNotifierProvider =
     canViewAll,
   );
 });
-
 
 // Fuzzy customer search (for dedupe check before creating new)
 final customerSearchProvider =

@@ -2762,7 +2762,7 @@ class _QuotationFormScreenState extends ConsumerState<QuotationFormScreen> {
                         : () => _removeLineItem(entry.key),
                     onChanged: () => setState(() {}),
                     enabled: enabled,
-                    canEditRate: canEditItemRateAndName,
+                    canEditRate: isAdmin,
                     canEditName: canEditItemRateAndName,
                   ),
                 ),
@@ -2794,6 +2794,7 @@ class _QuotationFormScreenState extends ConsumerState<QuotationFormScreen> {
                         : () => _removeSupplementaryItem(entry.key),
                     onChanged: () => setState(() {}),
                     enabled: enabled,
+                    canEditRate: isAdmin,
                   ),
                 ),
             if (_supplementaryItems.isNotEmpty) ...[
@@ -4559,22 +4560,20 @@ class _LineItemRow extends StatelessWidget {
                   item['unit_price'] as TextEditingController;
               final gstController = item['gst_percent'] as TextEditingController?;
 
-              if (hsnController.text.isEmpty)
-                hsnController.text = selection.hsnSac ?? '';
-              if (uomController.text.isEmpty)
-                uomController.text = selection.uom ?? '';
+              // Always refresh all item details when item changes
+              hsnController.text = selection.hsnSac ?? '';
+              uomController.text =
+                  (selection.uom != null && selection.uom!.trim().isNotEmpty)
+                      ? selection.uom!
+                      : 'NOS';
               if (gstController != null) {
-                gstController.text = selection.gstRate.truncateToDouble() == selection.gstRate
-                    ? selection.gstRate.toInt().toString()
-                    : selection.gstRate.toString();
+                gstController.text =
+                    selection.gstRate.truncateToDouble() == selection.gstRate
+                        ? selection.gstRate.toInt().toString()
+                        : selection.gstRate.toString();
               }
-              if (!canEditRate ||
-                  priceController.text.isEmpty ||
-                  priceController.text == '0.00' ||
-                  priceController.text == '0') {
-                priceController.text =
-                    InventoryAutocomplete.formatIndianPrice(selection.price);
-              }
+              priceController.text =
+                  InventoryAutocomplete.formatIndianPrice(selection.price);
               onChanged();
             },
           ),
@@ -4671,12 +4670,9 @@ class _LineItemRow extends StatelessWidget {
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             textInputAction: TextInputAction.done,
             onChanged: (_) => onChanged(),
-            decoration: InputDecoration(
-              labelText: canEditRate ? 'Item Rate (₹) *' : 'Item Rate (₹) [Locked]',
+            decoration: const InputDecoration(
+              labelText: 'Item Rate (₹) *',
               prefixText: '₹ ',
-              suffixIcon: !canEditRate
-                  ? const Icon(Icons.lock_outline, size: 16, color: AppColors.textDisabled)
-                  : null,
             ),
             validator: (v) {
               if (v == null || v.isEmpty) return 'Required';
@@ -4796,6 +4792,7 @@ class _SupplementaryItemRow extends ConsumerWidget {
   final VoidCallback? onRemove;
   final VoidCallback onChanged;
   final bool enabled;
+  final bool canEditRate;
 
   const _SupplementaryItemRow({
     required this.index,
@@ -4803,6 +4800,7 @@ class _SupplementaryItemRow extends ConsumerWidget {
     this.onRemove,
     required this.onChanged,
     required this.enabled,
+    this.canEditRate = true,
   });
 
   @override
@@ -4968,7 +4966,8 @@ class _SupplementaryItemRow extends ConsumerWidget {
                   flex: 2,
                   child: TextFormField(
                     controller: rateCtrl,
-                    enabled: isEnabled,
+                    enabled: isEnabled && canEditRate,
+                    readOnly: !canEditRate,
                     decoration:
                         const InputDecoration(labelText: 'Rate', isDense: true),
                     keyboardType: TextInputType.number,

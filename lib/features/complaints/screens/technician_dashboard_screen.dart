@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:salesapp/core/widgets/data_refresh_button.dart';
+import '../../attendance/providers/attendance_providers.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -134,7 +136,7 @@ class TechnicianDashboardScreen extends ConsumerWidget {
         ),
       ),
       body: RefreshIndicator(
-        onRefresh: () async => ref.read(complaintsProvider.notifier).load(refresh: true),
+        onRefresh: () => refreshWithFeedback(context, () => _reloadPage(ref)),
         child: CustomScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
@@ -318,13 +320,16 @@ class TechnicianDashboardScreen extends ConsumerWidget {
                     );
                   },
                 ),
-                IconButton(
+                if (ref.watch(attendanceAllowedProvider))
+                  IconButton(
+                    tooltip: 'Attendance',
+                    icon: const Icon(Icons.punch_clock_outlined, color: Colors.white),
+                    onPressed: () => context.push(AppRoutes.attendanceDashboard),
+                  ),
+                DataRefreshButton(
                   icon: const Icon(Icons.refresh, color: Colors.white),
                   tooltip: 'Refresh',
-                  onPressed: () {
-                    ref.read(complaintsProvider.notifier).load(refresh: true);
-                    ref.read(installationsProvider.notifier).load(refresh: true);
-                  },
+                  onPressed: () => _reloadPage(ref),
                 ),
                 IconButton(
                   icon: const Icon(Icons.logout, color: Colors.white),
@@ -1209,4 +1214,11 @@ class TechnicianDashboardScreen extends ConsumerWidget {
       ),
     );
   }
+}
+
+Future<void> _reloadPage(WidgetRef ref) async {
+  await Future.wait<void>([
+    ref.read(complaintsProvider.notifier).load(refresh: true, throwOnError: true),
+    ref.read(installationsProvider.notifier).load(refresh: true, throwOnError: true),
+  ]);
 }

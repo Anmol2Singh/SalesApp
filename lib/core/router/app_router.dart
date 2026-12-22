@@ -89,6 +89,8 @@ import '../../features/assigned_work/presentation/screens/assigned_work_screen.d
 import '../widgets/app_not_found_screen.dart';
 import '../../features/sales_order/screens/sales_order_resolver_screen.dart';
 
+import '../../features/attendance/widgets/attendance_workspace.dart';
+
 // Customer app imports
 import '../../features/customer_app/features/auth/screens/otp_screen.dart';
 import '../../features/customer_app/features/dashboard/screens/main_dashboard.dart';
@@ -175,6 +177,11 @@ class AppRoutes {
   static const String customerReport = '/reports/customer';
   static const String products = '/products';
   static const String assignedWork = '/assigned-work';
+  static const String attendanceDashboard = '/attendance/dashboard';
+  static const String attendanceCheckIn = '/attendance/check-in';
+  static const String attendanceReports = '/attendance/reports';
+  static const String attendanceAdmin = '/attendance/admin';
+  static const String attendanceManager = '/attendance/manager';
 
   // Helper path generators to eliminate hardcoded string concatenation bugs
   static String quotationFormPath(String pipelineId) =>
@@ -196,6 +203,15 @@ class AppRoutes {
   static String crmCustomerDetailPath(String leadId) =>
       '/crm/customers/$leadId';
 
+  /// Only the customer portal uses the separate phone login flow.
+  static bool isCustomerPortal(String path) =>
+      path == '/customer/dashboard' ||
+      path.startsWith('/product/') ||
+      const {
+        '/bookings', '/track', '/invoices', '/support', '/profile',
+        '/amc_avail', '/request_product', '/service-booking',
+      }.contains(path);
+
   /// Checks whether a given route path is any primary home/dashboard
   static bool isDashboard(String path) {
     return path == adminDashboard ||
@@ -214,7 +230,7 @@ class AppRoutes {
 class _AuthChangeNotifier extends ChangeNotifier {
   _AuthChangeNotifier(Ref ref) {
     ref.listen<AsyncValue<Profile?>>(authStateProvider, (prev, next) {
-      if (prev?.value != next.value) {
+      if (prev?.valueOrNull != next.valueOrNull || prev?.isLoading != next.isLoading) {
         notifyListeners();
       }
     });
@@ -234,22 +250,11 @@ final routerProvider = Provider<GoRouter>((ref) {
 
       // Customer app routes — guarded only by the customer auth (phone OTP).
       // Do NOT apply office-login redirect here.
-      final isCustomerRoute = location.startsWith('/customer') ||
-          location == '/bookings' ||
-          location == '/track' ||
-          location == '/invoices' ||
-          location == '/support' ||
-          location == '/profile' ||
-          location.startsWith('/product') ||
-          location == '/amc_avail' ||
-          location == '/request_product' ||
-          location.startsWith('/service-booking');
+      if (AppRoutes.isCustomerPortal(location)) return null;
 
-      if (isCustomerRoute) return null;
+      if (authState.isLoading && authState.valueOrNull == null) return null;
 
-      if (authState.isLoading && authState.value == null) return null;
-
-      final isLoggedIn = authState.value != null;
+      final isLoggedIn = authState.valueOrNull != null;
       final isOnAuth = location == AppRoutes.login ||
           location == AppRoutes.splash ||
           location == '/otp';
@@ -259,9 +264,9 @@ final routerProvider = Provider<GoRouter>((ref) {
       }
 
       if (isLoggedIn) {
-        final profile = authState.value;
+        final profile = authState.valueOrNull;
         if (profile != null) {
-          if (isOnAuth) {
+          if (isOnAuth || profile.primaryRole == UserRole.customer) {
             return _getRoleHome(profile.primaryRole);
           }
           final bool isSuperAdmin = profile.roles.contains(UserRole.superAdmin);
@@ -344,6 +349,7 @@ final routerProvider = Provider<GoRouter>((ref) {
                 location.startsWith('/unified') ||
                 location.startsWith('/pm') ||
                 location.startsWith('/assigned-work') ||
+                location.startsWith('/attendance/') ||
                 location.startsWith('/daily-tasks') ||
                 location.startsWith('/notifications') ||
                 location.startsWith('/reports') ||
@@ -566,13 +572,6 @@ final routerProvider = Provider<GoRouter>((ref) {
             builder: (context, state) => const AdminPanelScreen(),
           ),
           GoRoute(
-            path: AppRoutes.accessControl,
-            parentNavigatorKey: rootNavigatorKey,
-            builder: (context, state) => AccessControlScreen(
-              initialUserId: state.uri.queryParameters['userId'],
-            ),
-          ),
-          GoRoute(
             path: AppRoutes.addOldCustomer,
             builder: (context, state) => const AddOldCustomerScreen(),
           ),
@@ -747,6 +746,12 @@ final routerProvider = Provider<GoRouter>((ref) {
         ],
       ),
       // Detail/Form views (Full screen)
+      GoRoute(
+        path: AppRoutes.accessControl,
+        builder: (context, state) => AccessControlScreen(
+          initialUserId: state.uri.queryParameters['userId'],
+        ),
+      ),
       GoRoute(
         path: AppRoutes.pmProjectNew,
         builder: (context, state) {
@@ -1002,6 +1007,12 @@ final routerProvider = Provider<GoRouter>((ref) {
           return '/pipelines/$id/quotation';
         },
       ),
+      GoRoute(path: '/attendance', redirect: (_, __) => AppRoutes.attendanceDashboard),
+      for (final path in [
+        AppRoutes.attendanceDashboard, AppRoutes.attendanceCheckIn,
+        AppRoutes.attendanceReports, AppRoutes.attendanceAdmin, AppRoutes.attendanceManager,
+      ])
+        GoRoute(path: path, builder: (context, state) => AttendanceWorkspace(path: path)),
       GoRoute(
         path: '/deals',
         redirect: (context, state) => AppRoutes.pipelines,

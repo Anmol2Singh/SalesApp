@@ -31,11 +31,18 @@ class SyncStatusIndicator extends ConsumerWidget {
           break;
         case SyncStatus.error:
           color = Colors.red;
-          tooltip = 'Sync Error';
+          tooltip = 'Changes saved on this device. Tap to retry sync.';
           break;
       }
     }
 
+    if (isOnline && syncStatus == SyncStatus.error) {
+      return IconButton(
+        tooltip: tooltip,
+        onPressed: () => ref.read(offlineQueueProvider).processQueue(),
+        icon: Icon(Icons.sync_problem, color: color, size: 20),
+      );
+    }
     return Tooltip(
       message: tooltip,
       child: Container(
@@ -47,7 +54,7 @@ class SyncStatusIndicator extends ConsumerWidget {
           shape: BoxShape.circle,
           boxShadow: [
             BoxShadow(
-              color: color.withOpacity(0.5),
+              color: color.withValues(alpha: 0.5),
               blurRadius: 6,
               spreadRadius: 2,
             ),

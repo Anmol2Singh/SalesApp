@@ -8,7 +8,8 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/providers/supabase_provider.dart';
 import '../../../core/models/customer.dart';
-import '../../../core/models/user_role.dart';
+import '../../../core/services/customer_contact_check.dart';
+import '../../../core/router/navigation_memory.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../providers/customers_provider.dart';
 import 'package:uuid/uuid.dart';
@@ -36,8 +37,9 @@ class _CreateCustomerScreenState extends ConsumerState<CreateCustomerScreen> {
   final _gstController = TextEditingController();
 
   bool _isLoading = false;
-  bool _dedupeChecked = false;
-  List<Map<String, dynamic>> _duplicateSuggestions = [];
+  String? _checkedName;
+  Future<bool>? _nameCheck;
+  String? _checkingName;
   bool _isGstRegistered = false;
 
   bool get _addingProfile => widget.baseCustomer != null;
@@ -59,36 +61,33 @@ class _CreateCustomerScreenState extends ConsumerState<CreateCustomerScreen> {
     super.dispose();
   }
 
-  Future<void> _checkForDuplicates() async {
+  Future<bool> _checkForDuplicates() {
     final name = _companyNameController.text.trim();
-    if (name.length < 3) return;
-
-    try {
-      final List<Map<String, dynamic>> results = await ref.read(
-        customerSearchProvider(name).future,
-      );
-
-      if (results.isNotEmpty) {
-        setState(() => _duplicateSuggestions = results);
-        _showDuplicateDialog();
-      } else {
-        setState(() {
-          _dedupeChecked = true;
-          _duplicateSuggestions = [];
-        });
-      }
-    } catch (_) {
-      setState(() {
-        _dedupeChecked = true;
-        _duplicateSuggestions = [];
-      });
-    }
+    if (name.length < 3 || name == _checkedName) return Future.value(true);
+    if (_checkingName == name && _nameCheck != null) return _nameCheck!;
+    _checkingName = name;
+    return _nameCheck = _confirmName(name).whenComplete(() {
+      if (_checkingName == name) _nameCheck = null;
+    });
   }
 
-  void _showDuplicateDialog() {
-    showDialog(
+  Future<bool> _confirmName(String name) async {
+    List<Map<String, dynamic>> suggestions;
+    try {
+      suggestions = await ref.refresh(customerSearchProvider(name).future);
+    } catch (_) {
+      // The exact phone/email checks are still required before an insert.
+      return mounted && _companyNameController.text.trim() == name;
+    }
+    if (!mounted || _companyNameController.text.trim() != name) return false;
+    if (suggestions.isEmpty) {
+      _checkedName = name;
+      return true;
+    }
+    final choice = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: const Text('Similar Customers Found'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -103,9 +102,11 @@ class _CreateCustomerScreenState extends ConsumerState<CreateCustomerScreen> {
               ),
             ),
             const SizedBox(height: 16),
-            ..._duplicateSuggestions.take(5).map((c) => ListTile(
+            ...suggestions.take(5).map((c) => ListTile(
                   title: Text(
-                    c['customer_name'] as String? ?? c['company_name'] as String? ?? '',
+                    c['customer_name'] as String? ??
+                        c['company_name'] as String? ??
+                        '',
                     style: const TextStyle(
                       fontFamily: 'Inter',
                       fontWeight: FontWeight.w600,
@@ -121,26 +122,14 @@ class _CreateCustomerScreenState extends ConsumerState<CreateCustomerScreen> {
                       color: AppColors.textSecondary,
                     ),
                   ),
-                  onTap: () {
-                    Navigator.pop(context);
-                    context.go(
-                      AppRoutes.customerDetail
-                          .replaceAll(':id', c['id'] as String? ?? ''),
-                    );
-                  },
+                  onTap: () => Navigator.pop(context, c['id'] as String?),
                   contentPadding: EdgeInsets.zero,
                 )),
           ],
         ),
         actions: [
           TextButton(
-            onPressed: () {
-              Navigator.pop(context);
-              setState(() {
-                _dedupeChecked = true;
-                _duplicateSuggestions = [];
-              });
-            },
+            onPressed: () => Navigator.pop(context, 'create'),
             child: const Text('Create New Anyway'),
           ),
           ElevatedButton(
@@ -150,6 +139,15 @@ class _CreateCustomerScreenState extends ConsumerState<CreateCustomerScreen> {
         ],
       ),
     );
+    if (!mounted || _companyNameController.text.trim() != name) return false;
+    if (choice == 'create') {
+      _checkedName = name;
+      return true;
+    }
+    if (choice != null && choice.isNotEmpty) {
+      context.go(AppRoutes.customerDetailPath(choice));
+    }
+    return false;
   }
 
   Future<void> _save() async {
@@ -157,50 +155,32 @@ class _CreateCustomerScreenState extends ConsumerState<CreateCustomerScreen> {
     if (!_formKey.currentState!.validate()) return;
 
     setState(() => _isLoading = true);
-    GlobalClickGuard.setBusy(true);
-
+    FocusScope.of(context).unfocus();
     try {
-      if (!_addingProfile && !_dedupeChecked) {
-        GlobalClickGuard.setBusy(false);
-        await _checkForDuplicates();
-        if (!_dedupeChecked) return; // User chose existing or went back
-        GlobalClickGuard.setBusy(true);
-      }
       final supabase = ref.read(supabaseClientProvider);
-      final userId = supabase.auth.currentUser!.id;
+      final userId = supabase.auth.currentUser?.id;
+      if (userId == null) throw StateError('Please sign in again to save.');
+      final isOnline = ref.read(isOnlineProvider);
+      if (!_addingProfile && isOnline) {
+        if (!await _checkForDuplicates() || !mounted) return;
+        if (!_formKey.currentState!.validate()) return;
+      }
       final phone = _phoneController.text.trim();
       final email = _emailController.text.trim();
+      final customerName = _companyNameController.text.trim();
 
-      // Block duplicate mobile number or email
-      if (!_addingProfile && phone.isNotEmpty) {
-        final cleanPhone = phone.replaceAll(RegExp(r'\D'), '');
-        final last10 = cleanPhone.length >= 10 ? cleanPhone.substring(cleanPhone.length - 10) : cleanPhone;
-
-        List<dynamic> existingCustomers = [];
-        try {
-          if (last10.length >= 10) {
-            existingCustomers = await supabase
-                .from('customers')
-                .select('id, customer_name, company_name, phone, address')
-                .isFilter('parent_customer_id', null)
-                .or('phone.eq.$phone,phone.ilike.%$last10%')
-                .isFilter('deleted_at', null)
-                .limit(1);
-          } else {
-            existingCustomers = await supabase
-                .from('customers')
-                .select('id, customer_name, company_name, phone, address')
-                .isFilter('parent_customer_id', null)
-                .eq('phone', phone)
-                .isFilter('deleted_at', null)
-                .limit(1);
-          }
-        } catch (_) {}
-
-        if (existingCustomers.isNotEmpty) {
-          setState(() => _isLoading = false);
-          final existing = existingCustomers.first as Map<String, dynamic>;
-          final existingName = existing['company_name'] ?? existing['customer_name'] ?? 'Existing Customer';
+      if (!_addingProfile && isOnline) {
+        final existing = await findExistingCustomer(
+          supabase,
+          phone: phone,
+          email: email,
+        );
+        if (!mounted) return;
+        if (existing != null &&
+            customerPhoneKey(existing['phone']) == customerPhoneKey(phone)) {
+          final existingName = existing['company_name'] ??
+              existing['customer_name'] ??
+              'Existing Customer';
           final existingPh = existing['phone'] ?? phone;
 
           if (mounted) {
@@ -208,11 +188,12 @@ class _CreateCustomerScreenState extends ConsumerState<CreateCustomerScreen> {
               context: context,
               barrierDismissible: false,
               builder: (ctx) => AlertDialog(
+                scrollable: true,
                 title: const Row(
                   children: [
                     Icon(Icons.warning_amber_rounded, color: Colors.orange),
                     SizedBox(width: 8),
-                    Text('Customer Already Exists'),
+                    Expanded(child: Text('Customer Already Exists')),
                   ],
                 ),
                 content: Column(
@@ -237,18 +218,21 @@ class _CreateCustomerScreenState extends ConsumerState<CreateCustomerScreen> {
                         children: [
                           Text(
                             'Name: $existingName',
-                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                            style: const TextStyle(
+                                fontWeight: FontWeight.bold, fontSize: 13),
                           ),
                           const SizedBox(height: 4),
                           Text(
                             'Mobile: $existingPh',
-                            style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                            style: const TextStyle(
+                                fontSize: 12, color: AppColors.textSecondary),
                           ),
                           if (existing['address'] != null) ...[
                             const SizedBox(height: 4),
                             Text(
                               'Address: ${existing['address']}',
-                              style: const TextStyle(fontSize: 12, color: AppColors.textSecondary),
+                              style: const TextStyle(
+                                  fontSize: 12, color: AppColors.textSecondary),
                             ),
                           ],
                         ],
@@ -257,7 +241,10 @@ class _CreateCustomerScreenState extends ConsumerState<CreateCustomerScreen> {
                     const SizedBox(height: 12),
                     const Text(
                       'Cannot create duplicate customer with the same mobile number.',
-                      style: TextStyle(fontWeight: FontWeight.w600, color: Colors.red, fontSize: 12),
+                      style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          color: Colors.red,
+                          fontSize: 12),
                     ),
                   ],
                 ),
@@ -267,12 +254,45 @@ class _CreateCustomerScreenState extends ConsumerState<CreateCustomerScreen> {
                     child: const Text('Cancel'),
                   ),
                   ElevatedButton(
-                    style: ElevatedButton.styleFrom(backgroundColor: AppColors.primary),
+                    style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.primary),
                     onPressed: () {
                       Navigator.pop(ctx);
-                      context.go(AppRoutes.customerDetail.replaceAll(':id', existing['id'] as String));
+                      context.go(AppRoutes.customerDetail
+                          .replaceAll(':id', existing['id'] as String));
                     },
-                    child: const Text('View Customer', style: TextStyle(color: Colors.white)),
+                    child: const Text('View Customer',
+                        style: TextStyle(color: Colors.white)),
+                  ),
+                ],
+              ),
+            );
+          }
+          return;
+        }
+        if (existing != null) {
+          final existingName = existing['company_name'] ??
+              existing['customer_name'] ??
+              'Existing Customer';
+          if (mounted) {
+            showDialog(
+              context: context,
+              builder: (ctx) => AlertDialog(
+                title: const Text('Email Already Exists'),
+                content: Text(
+                    'A customer with this email address already exists: "$existingName".'),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    child: const Text('Cancel'),
+                  ),
+                  ElevatedButton(
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      context.go(AppRoutes.customerDetail
+                          .replaceAll(':id', existing['id'] as String));
+                    },
+                    child: const Text('View Customer'),
                   ),
                 ],
               ),
@@ -282,48 +302,7 @@ class _CreateCustomerScreenState extends ConsumerState<CreateCustomerScreen> {
         }
       }
 
-      if (!_addingProfile && email.isNotEmpty) {
-        try {
-          final emailDup = await supabase
-              .from('customers')
-              .select('id, customer_name, company_name, email')
-              .isFilter('parent_customer_id', null)
-              .eq('email', email)
-              .isFilter('deleted_at', null)
-              .limit(1);
-
-          if ((emailDup as List).isNotEmpty) {
-            setState(() => _isLoading = false);
-            final existing = emailDup.first;
-            final existingName = existing['company_name'] ?? existing['customer_name'] ?? 'Existing Customer';
-            if (mounted) {
-              showDialog(
-                context: context,
-                builder: (ctx) => AlertDialog(
-                  title: const Text('Email Already Exists'),
-                  content: Text('A customer with this email address already exists: "$existingName".'),
-                  actions: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(ctx),
-                      child: const Text('Cancel'),
-                    ),
-                    ElevatedButton(
-                      onPressed: () {
-                        Navigator.pop(ctx);
-                        context.go(AppRoutes.customerDetail.replaceAll(':id', existing['id'] as String));
-                      },
-                      child: const Text('View Customer'),
-                    ),
-                  ],
-                ),
-              );
-            }
-            return;
-          }
-        } catch (_) {}
-      }
-
-      final customerName = _companyNameController.text.trim();
+      if (!mounted || supabase.auth.currentUser?.id != userId) return;
       final contactPerson = _contactPersonController.text.trim().isEmpty
           ? customerName
           : _contactPersonController.text.trim();
@@ -349,20 +328,21 @@ class _CreateCustomerScreenState extends ConsumerState<CreateCustomerScreen> {
           ...data,
           'parent_customer_id': base.id,
         });
+        if (!mounted) return;
         ref.invalidate(customerFirmProfilesProvider(base.id));
         if (mounted) Navigator.of(context).pop(true);
         return;
       }
 
-      final isOnline = ref.read(isOnlineProvider);
-      
       if (!isOnline) {
         final id = const Uuid().v4();
         data['id'] = id;
-        
-        await ref.read(offlineQueueProvider).queueWrite('create_customer', data);
-        ref.invalidate(customersNotifierProvider);
-        
+
+        final queue = ref.read(offlineQueueProvider);
+        await queue.queueWrite('create_customer', data);
+        if (!mounted) return;
+        if (ref.read(isOnlineProvider)) queue.processQueue();
+
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
@@ -370,7 +350,8 @@ class _CreateCustomerScreenState extends ConsumerState<CreateCustomerScreen> {
               backgroundColor: Colors.amber,
             ),
           );
-          context.pop();
+          NavigationMemory.safeBack(context,
+              fallbackRoute: AppRoutes.customers);
         }
         return;
       }
@@ -380,17 +361,9 @@ class _CreateCustomerScreenState extends ConsumerState<CreateCustomerScreen> {
 
       final customer = Customer.fromJson(response);
 
-      // Ensure customer_profiles does not store synthetic/random emails when email is omitted
-      if (phone.isNotEmpty) {
-        try {
-          final cleanEmail = email.isNotEmpty ? email : null;
-          await supabase
-              .from('customer_profiles')
-              .update({'email': cleanEmail})
-              .eq('phone', phone);
-        } catch (_) {}
-      }
-
+      // The customer insert trigger handles the linked profile. Never clear
+      // an existing email with a separate phone-wide update from this form.
+      if (!mounted) return;
       // Invalidate list
       ref.invalidate(customersNotifierProvider);
 
@@ -414,7 +387,6 @@ class _CreateCustomerScreenState extends ConsumerState<CreateCustomerScreen> {
         );
       }
     } finally {
-      GlobalClickGuard.setBusy(false);
       if (mounted) setState(() => _isLoading = false);
     }
   }
@@ -422,8 +394,8 @@ class _CreateCustomerScreenState extends ConsumerState<CreateCustomerScreen> {
   @override
   Widget build(BuildContext context) {
     final profile = ref.watch(currentProfileProvider);
-    final isAdmin = (profile?.primaryRole.isAdminEquivalent == true) ||
-        ((profile?.roles.any((r) => r.isAdminEquivalent) == true) ?? false);
+    final isAdmin =
+        profile?.roles.any((role) => role.canCreateCustomers) ?? false;
 
     if (!isAdmin) {
       return Scaffold(
@@ -432,7 +404,8 @@ class _CreateCustomerScreenState extends ConsumerState<CreateCustomerScreen> {
           title: Text(_addingProfile ? 'Add Profile' : 'New Customer'),
           leading: IconButton(
             icon: const Icon(Icons.close),
-            onPressed: () => Navigator.of(context).pop(),
+            onPressed: () => NavigationMemory.safeBack(context,
+                fallbackRoute: AppRoutes.customers),
           ),
         ),
         body: Center(
@@ -486,7 +459,8 @@ class _CreateCustomerScreenState extends ConsumerState<CreateCustomerScreen> {
         title: Text(_addingProfile ? 'Add Profile' : 'New Customer'),
         leading: IconButton(
           icon: const Icon(Icons.close),
-          onPressed: () => Navigator.of(context).pop(),
+          onPressed: () => NavigationMemory.safeBack(context,
+              fallbackRoute: AppRoutes.customers),
         ),
         actions: [
           TextButton(
@@ -513,171 +487,186 @@ class _CreateCustomerScreenState extends ConsumerState<CreateCustomerScreen> {
       ),
       body: SingleChildScrollView(
         padding: AppSpacing.pagePadding,
-        child: Form(
-          key: _formKey,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _SectionHeader(title: 'Customer Details'),
-              TextFormField(
-                controller: _companyNameController,
-                textInputAction: TextInputAction.next,
-                onEditingComplete: _addingProfile ? null : _checkForDuplicates,
-                decoration: InputDecoration(
-                  labelText: _addingProfile ? 'Firm Name *' : 'Customer Name *',
-                  hintText: 'e.g. John Doe or ABC Industries',
-                  prefixIcon: const Icon(Icons.person_outline),
-                ),
-                validator: (v) => v == null || v.trim().isEmpty
-                    ? 'Customer name is required'
-                    : null,
-              ),
-              const SizedBox(height: 14),
-              TextFormField(
-                controller: _contactPersonController,
-                textInputAction: TextInputAction.next,
-                decoration: const InputDecoration(
-                  labelText: 'Contact Person (Optional)',
-                  hintText: 'Primary contact name',
-                  prefixIcon: Icon(Icons.person_outline),
-                ),
-                validator: (v) => null,
-              ),
-              const SizedBox(height: 20),
-              _SectionHeader(title: 'Contact Information'),
-              TextFormField(
-                controller: _phoneController,
-                readOnly: _addingProfile,
-                keyboardType: TextInputType.phone,
-                textInputAction: TextInputAction.next,
-                decoration: InputDecoration(
-                  labelText: 'Phone Number *',
-                  helperText: _addingProfile ? 'Shared with the base customer' : null,
-                  hintText: '+91 XXXXXXXXXX',
-                  prefixIcon: const Icon(Icons.phone_outlined),
-                ),
-                validator: (v) {
-                  if (_addingProfile) return null;
-                  if (v == null || v.trim().isEmpty) {
-                    return 'Phone number is required';
-                  }
-                  if (!RegExp(r'^[+]?[\d\s\-()]{8,15}$').hasMatch(v)) {
-                    return 'Enter a valid phone number';
-                  }
-                  return null;
-                },
-              ),
-              const SizedBox(height: 14),
-              TextFormField(
-                controller: _emailController,
-                keyboardType: TextInputType.emailAddress,
-                textInputAction: TextInputAction.next,
-                decoration: const InputDecoration(
-                  labelText: 'Email Address (Optional)',
-                  hintText: 'contact@company.com',
-                  prefixIcon: Icon(Icons.email_outlined),
-                ),
-                validator: (v) {
-                  if (v == null || v.trim().isEmpty) {
-                    return null;
-                  }
-                  if (!RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$')
-                      .hasMatch(v.trim())) {
-                    return 'Enter a valid email address';
-                  }
-                  return null;
-                },
-              ),
-              const SizedBox(height: 20),
-              _SectionHeader(title: 'Other Details'),
-              TextFormField(
-                controller: _addressController,
-                maxLines: 3,
-                textInputAction: TextInputAction.next,
-                decoration: const InputDecoration(
-                  labelText: 'Address *',
-                  hintText: 'Full business address',
-                  prefixIcon: Padding(
-                    padding: EdgeInsets.only(bottom: 40),
-                    child: Icon(Icons.location_on_outlined),
+        child: AbsorbPointer(
+          absorbing: _isLoading,
+          child: Form(
+            key: _formKey,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _SectionHeader(title: 'Customer Details'),
+                TextFormField(
+                  controller: _companyNameController,
+                  textInputAction: TextInputAction.next,
+                  onChanged: (_) => _checkedName = null,
+                  onFieldSubmitted: (_) {
+                    if (!_addingProfile &&
+                        !_isLoading &&
+                        ref.read(isOnlineProvider)) {
+                      _checkForDuplicates();
+                    }
+                  },
+                  decoration: InputDecoration(
+                    labelText:
+                        _addingProfile ? 'Firm Name *' : 'Customer Name *',
+                    hintText: 'e.g. John Doe or ABC Industries',
+                    prefixIcon: const Icon(Icons.person_outline),
                   ),
-                  alignLabelWithHint: true,
+                  validator: (v) => v == null || v.trim().isEmpty
+                      ? 'Customer name is required'
+                      : null,
                 ),
-                validator: (v) => v == null || v.trim().isEmpty
-                    ? 'Address is required'
-                    : null,
-              ),
-              const SizedBox(height: 14),
-              Row(
-                children: [
-                  Checkbox(
-                    value: _isGstRegistered,
-                    onChanged: (val) {
-                      setState(() {
-                        _isGstRegistered = val ?? false;
-                        if (!_isGstRegistered) {
-                          _gstController.clear();
-                        }
-                      });
-                    },
+                const SizedBox(height: 14),
+                TextFormField(
+                  controller: _contactPersonController,
+                  textInputAction: TextInputAction.next,
+                  decoration: const InputDecoration(
+                    labelText: 'Contact Person (Optional)',
+                    hintText: 'Primary contact name',
+                    prefixIcon: Icon(Icons.person_outline),
                   ),
-                  const Text(
-                    'Is GST Registered?',
-                    style: TextStyle(
-                      fontFamily: 'Inter',
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                      color: AppColors.textPrimary,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              TextFormField(
-                controller: _gstController,
-                enabled: _isGstRegistered,
-                textCapitalization: TextCapitalization.characters,
-                textInputAction: TextInputAction.done,
-                decoration: InputDecoration(
-                  labelText: _isGstRegistered
-                      ? 'GST Number *'
-                      : 'GST Number (Disabled)',
-                  hintText: '22AAAAA0000A1Z5',
-                  prefixIcon: const Icon(Icons.receipt_long_outlined),
+                  validator: (v) => null,
                 ),
-                validator: (v) {
-                  if (_isGstRegistered) {
+                const SizedBox(height: 20),
+                _SectionHeader(title: 'Contact Information'),
+                TextFormField(
+                  controller: _phoneController,
+                  readOnly: _addingProfile,
+                  keyboardType: TextInputType.phone,
+                  textInputAction: TextInputAction.next,
+                  decoration: InputDecoration(
+                    labelText: 'Phone Number *',
+                    helperText:
+                        _addingProfile ? 'Shared with the base customer' : null,
+                    hintText: '+91 XXXXXXXXXX',
+                    prefixIcon: const Icon(Icons.phone_outlined),
+                  ),
+                  validator: (v) {
+                    if (_addingProfile) return null;
                     if (v == null || v.trim().isEmpty) {
-                      return 'GST Number is required';
+                      return 'Phone number is required';
                     }
-                    if (!RegExp(
-                            r'^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$')
-                        .hasMatch(v)) {
-                      return 'Enter a valid GSTIN (15 characters)';
+                    final digits = v.replaceAll(RegExp(r'\D'), '');
+                    if (digits.length < 8 ||
+                        digits.length > 15 ||
+                        !RegExp(r'^\+?[\d\s\-()]+$').hasMatch(v.trim())) {
+                      return 'Enter a valid phone number';
                     }
-                  }
-                  return null;
-                },
-              ),
-              const SizedBox(height: 32),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  onPressed: _isLoading ? null : _save,
-                  child: _isLoading
-                      ? const SizedBox(
-                          width: 22,
-                          height: 22,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2.5,
-                            color: Colors.white,
-                          ),
-                        )
-                      : const Text('Create Customer'),
+                    return null;
+                  },
                 ),
-              ),
-              const SizedBox(height: 40),
-            ],
+                const SizedBox(height: 14),
+                TextFormField(
+                  controller: _emailController,
+                  keyboardType: TextInputType.emailAddress,
+                  textInputAction: TextInputAction.next,
+                  decoration: const InputDecoration(
+                    labelText: 'Email Address (Optional)',
+                    hintText: 'contact@company.com',
+                    prefixIcon: Icon(Icons.email_outlined),
+                  ),
+                  validator: (v) {
+                    if (v == null || v.trim().isEmpty) {
+                      return null;
+                    }
+                    if (!RegExp(r'^[\w.+-]+@([\w-]+\.)+[A-Za-z]{2,63}$')
+                        .hasMatch(v.trim())) {
+                      return 'Enter a valid email address';
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 20),
+                _SectionHeader(title: 'Other Details'),
+                TextFormField(
+                  controller: _addressController,
+                  maxLines: 3,
+                  textInputAction: TextInputAction.next,
+                  decoration: const InputDecoration(
+                    labelText: 'Address *',
+                    hintText: 'Full business address',
+                    prefixIcon: Padding(
+                      padding: EdgeInsets.only(bottom: 40),
+                      child: Icon(Icons.location_on_outlined),
+                    ),
+                    alignLabelWithHint: true,
+                  ),
+                  validator: (v) => v == null || v.trim().isEmpty
+                      ? 'Address is required'
+                      : null,
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Checkbox(
+                      value: _isGstRegistered,
+                      onChanged: (val) {
+                        setState(() {
+                          _isGstRegistered = val ?? false;
+                          if (!_isGstRegistered) {
+                            _gstController.clear();
+                          }
+                        });
+                      },
+                    ),
+                    const Text(
+                      'Is GST Registered?',
+                      style: TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                        color: AppColors.textPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                TextFormField(
+                  controller: _gstController,
+                  enabled: _isGstRegistered,
+                  textCapitalization: TextCapitalization.characters,
+                  textInputAction: TextInputAction.done,
+                  decoration: InputDecoration(
+                    labelText: _isGstRegistered
+                        ? 'GST Number *'
+                        : 'GST Number (Disabled)',
+                    hintText: '22AAAAA0000A1Z5',
+                    prefixIcon: const Icon(Icons.receipt_long_outlined),
+                  ),
+                  validator: (v) {
+                    if (_isGstRegistered) {
+                      if (v == null || v.trim().isEmpty) {
+                        return 'GST Number is required';
+                      }
+                      if (!RegExp(
+                              r'^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$')
+                          .hasMatch(v)) {
+                        return 'Enter a valid GSTIN (15 characters)';
+                      }
+                    }
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 32),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton(
+                    onPressed: _isLoading ? null : _save,
+                    child: _isLoading
+                        ? const SizedBox(
+                            width: 22,
+                            height: 22,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.5,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Text('Create Customer'),
+                  ),
+                ),
+                const SizedBox(height: 40),
+              ],
+            ),
           ),
         ),
       ),

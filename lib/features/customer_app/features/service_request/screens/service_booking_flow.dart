@@ -162,6 +162,7 @@ class _ServiceBookingFlowState extends ConsumerState<ServiceBookingFlow> {
     setState(() => _isLoading = true);
     try {
       final profile = await ref.read(userProfileProvider.future);
+      if (!mounted) return;
       final addresses =
           (profile['savedAddresses'] as List?)?.whereType<String>().toList() ??
               [];
@@ -173,6 +174,7 @@ class _ServiceBookingFlowState extends ConsumerState<ServiceBookingFlow> {
             _flatController.text = parts[0].trim();
             _streetController.text = parts.sublist(1).join(', ').trim();
           } else {
+            _flatController.clear();
             _streetController.text = firstAddr;
           }
         });

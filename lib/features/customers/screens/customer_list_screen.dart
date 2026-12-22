@@ -1,6 +1,7 @@
 // lib/features/customers/screens/customer_list_screen.dart
 
 import 'package:flutter/material.dart';
+import 'package:salesapp/core/widgets/data_refresh_button.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher_string.dart';
@@ -177,11 +178,10 @@ class _CustomerListScreenState extends ConsumerState<CustomerListScreen> {
             ),
 
             // Refresh (outside)
-            IconButton(
+            DataRefreshButton(
               icon: const Icon(Icons.refresh),
               tooltip: 'Refresh',
-              onPressed: () =>
-                  ref.read(customersNotifierProvider.notifier).refresh(),
+              onPressed: () => reloadState(ref, customersNotifierProvider, ref.read(customersNotifierProvider.notifier).refresh()),
             ),
 
             // 3-dots Menu containing all other actions
@@ -336,7 +336,8 @@ class _CustomerListScreenState extends ConsumerState<CustomerListScreen> {
               final notifier = ref.watch(customersNotifierProvider.notifier);
               final currentFilter = notifier.filterBy;
               final currentSort = notifier.sortBy;
-              if (currentFilter.isEmpty && currentSort == 'recent') {
+              final currentProduct = notifier.productFilter;
+              if (currentFilter.isEmpty && currentSort == 'recent' && currentProduct.isEmpty) {
                 return const SizedBox.shrink();
               }
               return Container(
@@ -347,6 +348,16 @@ class _CustomerListScreenState extends ConsumerState<CustomerListScreen> {
                   scrollDirection: Axis.horizontal,
                   child: Row(
                     children: [
+                      if (currentProduct.isNotEmpty) ...[
+                        Chip(
+                          label: Text(currentProduct),
+                          onDeleted: () => notifier.setFilterAndSort(
+                            filter: currentFilter,
+                            sort: currentSort,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                      ],
                       if (currentFilter.isNotEmpty) ...[
                         Chip(
                           backgroundColor: const Color(0xFFEFF6FF),
@@ -370,6 +381,7 @@ class _CustomerListScreenState extends ConsumerState<CustomerListScreen> {
                             ref.read(customersNotifierProvider.notifier).setFilterAndSort(
                               filter: '',
                               sort: currentSort,
+                              product: currentProduct,
                             );
                           },
                         ),
@@ -388,6 +400,7 @@ class _CustomerListScreenState extends ConsumerState<CustomerListScreen> {
                             ref.read(customersNotifierProvider.notifier).setFilterAndSort(
                               filter: currentFilter,
                               sort: 'recent',
+                              product: currentProduct,
                             );
                           },
                         ),
@@ -496,8 +509,7 @@ class _CustomerListScreenState extends ConsumerState<CustomerListScreen> {
                 }
                 return RefreshIndicator(
                   color: AppColors.primary,
-                  onRefresh: () =>
-                      ref.read(customersNotifierProvider.notifier).refresh(),
+                  onRefresh: () => refreshWithFeedback(context, () => reloadState(ref, customersNotifierProvider, ref.read(customersNotifierProvider.notifier).refresh())),
                   child: Center(
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 800),

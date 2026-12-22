@@ -61,13 +61,19 @@ void main() {
       expect(project.balance, 100000.0);
       expect(project.partyPrintName, 'Sunshine Hospitality Pvt Ltd');
       expect(project.mobileNumber, '9876543210');
-      expect(project.firmName, 'Sunshine Hospitality Pvt Ltd');
+      // The customer is the billed party. The selected company issues the bill.
+      expect(project.firmName, 'Insiya Solar Industry');
+      final trading = project.copyWith(companyId: 'insiya-trading');
+      expect(trading.firmName, 'Insiya Trading Corporation');
+      expect(trading.partyPrintName, project.partyPrintName);
+      expect(trading.toJson()['company_id'], 'insiya-trading');
 
       // Check toJson
       final exportedJson = project.toJson();
       expect(exportedJson['id_no'], 42);
       expect(exportedJson['site_name'], 'Hotel Sunshine Rooftop');
       expect(exportedJson['customer_id'], 'cust-001');
+      expect(exportedJson['company_id'], 'insiya-solar');
     });
 
     test('balance handles zero and negative correctly', () {
@@ -214,10 +220,10 @@ void main() {
       final light = PmTokens.light();
       final dark = PmTokens.dark();
 
-      expect(light.background, const Color(0xFFF0FDF9));
+      expect(light.background, const Color(0xFFF8FAFC));
       expect(dark.background, const Color(0xFF0A0F1D));
 
-      expect(light.primary, const Color(0xFF005CE6));
+      expect(light.primary, const Color(0xFF2563EB));
       expect(dark.primary, const Color(0xFF3B82F6));
       expect(light.destructive, const Color(0xFFEF4444));
     });

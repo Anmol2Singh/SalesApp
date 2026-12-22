@@ -1,4 +1,5 @@
 import '../../../core/models/crm_date_filter.dart';
+import 'package:salesapp/core/widgets/data_refresh_button.dart';
 import '../../../core/widgets/crm_date_filter_bar.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -108,10 +109,10 @@ class _ProspectsListScreenState extends ConsumerState<ProspectsListScreen> {
               }
             },
           ),
-          IconButton(
+          DataRefreshButton(
             icon: const Icon(Icons.refresh),
             tooltip: 'Refresh',
-            onPressed: () => ref.read(prospectsProvider.notifier).load(refresh: true),
+            onPressed: () => _reloadPage(ref),
           ),
         ],
       ),
@@ -168,7 +169,7 @@ class _ProspectsListScreenState extends ConsumerState<ProspectsListScreen> {
           ),
           Expanded(
             child: RefreshIndicator(
-              onRefresh: () => ref.read(prospectsProvider.notifier).load(refresh: true),
+              onRefresh: () => refreshWithFeedback(context, () => _reloadPage(ref)),
               child: prospectsAsync.when(
               data: (prospects) {
                 // For non-sales/non-admin staff (e.g. operations, service, accounts), only show prospects added by themselves
@@ -1313,3 +1314,11 @@ void _showManageLeadSourcesDialog(BuildContext context, WidgetRef ref) {
   );
 }
 
+
+Future<void> _reloadPage(WidgetRef ref) async {
+  await Future.wait<void>([
+    ref.read(crmSourcesProvider.notifier).load(),
+    reloadState(ref, prospectsProvider, ref.read(prospectsProvider.notifier).load(refresh: true)),
+    reloadState(ref, leadsProvider, ref.read(leadsProvider.notifier).load(refresh: true)),
+  ]);
+}

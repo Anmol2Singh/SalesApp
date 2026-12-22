@@ -1,6 +1,7 @@
 // lib/features/quotation_generator/ui/screens/noc_hub_screen.dart
 
 import 'package:flutter/material.dart';
+import 'package:salesapp/core/widgets/data_refresh_button.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -80,10 +81,13 @@ class _NocHubScreenState extends ConsumerState<NocHubScreen> {
         backgroundColor: const Color(0xFF1E1B4B),
         foregroundColor: Colors.white,
         actions: [
-          IconButton(
+          DataRefreshButton(
             icon: const Icon(Icons.refresh),
             tooltip: 'Refresh',
-            onPressed: _loadDocuments,
+            onPressed: () async {
+              await _loadDocuments();
+              if (_errorMessage != null) throw StateError('Load failed');
+            },
           ),
           const SizedBox(width: 8),
         ],

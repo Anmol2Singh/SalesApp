@@ -1,6 +1,7 @@
 // lib/features/installations/screens/installations_list_screen.dart
 
 import 'package:flutter/material.dart';
+import 'package:salesapp/core/widgets/data_refresh_button.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/theme/app_theme.dart';
@@ -85,11 +86,10 @@ class _InstallationsListScreenState
         backgroundColor: const Color(0xFF0F172A),
         elevation: 0,
         actions: [
-          IconButton(
+          DataRefreshButton(
             icon: const Icon(Icons.refresh, color: Colors.white),
             tooltip: 'Refresh',
-            onPressed: () =>
-                ref.read(installationsProvider.notifier).load(refresh: true),
+            onPressed: () => ref.read(installationsProvider.notifier).load(refresh: true, throwOnError: true),
           ),
         ],
         bottom: TabBar(

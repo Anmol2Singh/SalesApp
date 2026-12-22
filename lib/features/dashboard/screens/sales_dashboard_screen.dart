@@ -1,6 +1,8 @@
 // lib/features/dashboard/screens/sales_dashboard_screen.dart
 
 import 'package:flutter/material.dart';
+import 'package:salesapp/core/widgets/data_refresh_button.dart';
+import '../../attendance/providers/attendance_providers.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -200,13 +202,13 @@ class SalesDashboardScreen extends ConsumerWidget {
             ),
             actions: [
               const DashboardSwitcherButton(),
-              IconButton(
+              DataRefreshButton(
                 icon: const Icon(Icons.refresh, color: Colors.white),
                 tooltip: 'Refresh',
-                onPressed: () {
-                  ref.read(pipelinesNotifierProvider.notifier).refresh();
-                  ref.invalidate(leadsProvider);
-                },
+                onPressed: () => Future.wait<void>([
+                  reloadState(ref, pipelinesNotifierProvider, ref.read(pipelinesNotifierProvider.notifier).refresh()),
+                  reloadState(ref, leadsProvider, ref.read(leadsProvider.notifier).load(refresh: true)),
+                ]),
               ),
               IconButton(
                 icon: const Icon(Icons.logout, color: Colors.white),
@@ -378,6 +380,13 @@ class SalesDashboardScreen extends ConsumerWidget {
                         color: const Color(0xFF4F46E5),
                         onTap: () => context.push(AppRoutes.assignedWork),
                       ),
+                      if (ref.watch(attendanceAllowedProvider))
+                        _QuickActionBtn(
+                          label: 'Attendance',
+                          icon: Icons.punch_clock_outlined,
+                          color: const Color(0xFF0D9488),
+                          onTap: () => context.push(AppRoutes.attendanceDashboard),
+                        ),
                     ];
                     categories.add(
                       _QuickActionCategory(

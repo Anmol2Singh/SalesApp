@@ -156,6 +156,7 @@ class PermissionKeys {
   static const String tasksDailyCreateEdit = 'tasks.daily_create_edit';
   static const String tasksDailyDelete = 'tasks.daily_delete';
   static const String tasksDailyExport = 'tasks.daily_export';
+  static const String attendanceView = 'attendance.view';
   static const String tasksAssignedWorkView = 'tasks.assigned_work_view';
   static const String tasksAssignedWorkManage = 'tasks.assigned_work_manage';
   static const String reportsActivityView = 'reports.activity_view';
@@ -1183,6 +1184,12 @@ class PermissionRegistry {
           label: 'Export Daily Tasks',
           description: 'Export daily tasks to Excel or PDF.',
           defaultResolver: (r) => _hasAny(r, [UserRole.manager, UserRole.serviceHead, UserRole.salesHead, UserRole.accounts]),
+        ),
+        PermissionItem(
+          key: PermissionKeys.attendanceView,
+          label: 'Attendance',
+          description: 'Open attendance, record office punches and view personal reports.',
+          defaultResolver: (r) => r.any((e) => e != UserRole.customer),
         ),
         PermissionItem(
           key: PermissionKeys.tasksAssignedWorkView,

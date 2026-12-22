@@ -64,7 +64,7 @@ class PdfQuotationBuilder {
     AllInOneModel? resolvedAio = quotation.allInOneModel;
     if (isAioQuote || resolvedAio != null) {
       final isWall = quotation.quoteType == QuoteType.allInOneWall || (resolvedAio?.isWallMounted ?? false);
-      final targetVol = resolvedAio?.tankVolumeLitres ?? 200;
+      final targetVol = resolvedAio?.tankVolumeLitres ?? (isWall ? 100 : 200);
       final matchedAio = effectiveSettings.allInOneModels.cast<AllInOneModel?>().firstWhere(
         (m) => m != null && m.isWallMounted == isWall &&
                (m.tankVolumeLitres == targetVol || (resolvedAio != null && m.modelName.toLowerCase() == resolvedAio.modelName.toLowerCase())),
@@ -104,6 +104,20 @@ class PdfQuotationBuilder {
         specs: Map<String, String>.from(resHpSpecs.specs),
       );
     }
+
+    // The generic HP field is also required on tank and specialised quotes.
+    // Their spec sheet and acceptance letter must refer to the same equipment.
+    final selectedAio = resolvedAio ??
+        (quotation.quoteType == QuoteType.allInOneWall
+            ? AllInOneModel.defaultWallModel()
+            : AllInOneModel.defaultFloorModel());
+    final selectedPool = resolvedPool ?? PoolHeatPumpModel.defaultModel();
+    final documentModel = switch (quotation.quoteType) {
+      QuoteType.allInOneFloor || QuoteType.allInOneWall => selectedAio.modelName,
+      QuoteType.swimmingPool => selectedPool.modelName,
+      QuoteType.tankOnly => '',
+      _ => quotation.model.modelName,
+    };
 
     final annexureResolver = DynamicAnnexureResolver(
       quoteType: quotation.quoteType,
@@ -808,7 +822,7 @@ class PdfQuotationBuilder {
                           'Technical Specifications (Swimming Pool Heat Pump)';
                     } else {
                       desc =
-                          'Technical Specifications. (${quotation.model.modelName})';
+                          'Technical Specifications. ($documentModel)';
                     }
                   } else {
                     desc = 'Commercial terms and conditions & Warranty.';
@@ -972,22 +986,20 @@ class PdfQuotationBuilder {
                     pw.SizedBox(height: 8),
                     if (config.specMode == SpecMode.allInOne) ...[
                       pw.Text(
-                        'Annexure – II: TECHNICAL SPECIFICATION FOR : ALL IN ONE HEAT PUMP – ${resolvedAio?.modelName ?? "All in one 200Ltr"}',
+                        'Annexure – II: TECHNICAL SPECIFICATION FOR : ALL IN ONE HEAT PUMP – ${selectedAio.modelName}',
                         style: pw.TextStyle(
                             fontSize: 8.5, fontWeight: pw.FontWeight.bold),
                       ),
                       pw.SizedBox(height: 2),
-                      _buildAllInOneSpecTable(resolvedAio ??
-                          AllInOneModel.defaultFloorModel()),
+                      _buildAllInOneSpecTable(selectedAio),
                     ] else if (config.specMode == SpecMode.swimmingPool) ...[
                       pw.Text(
-                        'Annexure – II: TECHNICAL SPECIFICATION FOR : SWIMMING POOL HEAT PUMP – ${resolvedPool?.modelName ?? "IZ-35SP"}',
+                        'Annexure – II: TECHNICAL SPECIFICATION FOR : SWIMMING POOL HEAT PUMP – ${selectedPool.modelName}',
                         style: pw.TextStyle(
                             fontSize: 8.5, fontWeight: pw.FontWeight.bold),
                       ),
                       pw.SizedBox(height: 2),
-                      _buildPoolSpecTable(resolvedPool ??
-                          PoolHeatPumpModel.defaultModel()),
+                      _buildPoolSpecTable(selectedPool),
                     ] else if (config.specMode == SpecMode.tankOnly) ...[
                       pw.Text(
                         'Annexure – II: TECHNICAL SPECIFICATION FOR : HOT WATER STORAGE TANK',
@@ -1336,9 +1348,10 @@ class PdfQuotationBuilder {
                     style: pw.TextStyle(
                         fontSize: 9, fontWeight: pw.FontWeight.bold)),
                 pw.SizedBox(height: 3),
-                pw.Text('Model No ${quotation.model.modelName}',
-                    style: pw.TextStyle(
-                        fontSize: 9, fontWeight: pw.FontWeight.bold)),
+                if (documentModel.trim().isNotEmpty)
+                  pw.Text('Model No $documentModel',
+                      style: pw.TextStyle(
+                          fontSize: 9, fontWeight: pw.FontWeight.bold)),
                 pw.SizedBox(height: 14),
                 pw.Text('Dear Sir,', style: const pw.TextStyle(fontSize: 9)),
                 pw.SizedBox(height: 6),
@@ -1582,6 +1595,16 @@ class PdfQuotationBuilder {
               r.rate * (r.qty > 0 ? r.qty : 1));
         }
 
+        // Inline services share this table with the equipment. A zero price
+        // can mean Extra, NA, or custom terms as well as Included.
+        if (amtStr.isEmpty && !isHp && !isTank) {
+          amtStr = switch (r.status) {
+            PriceRowStatus.extra => 'Extra',
+            PriceRowStatus.na => 'NA',
+            PriceRowStatus.customText => r.customStatusText ?? 'Custom',
+            _ => dLower.contains('extra') ? 'Extra' : 'Included',
+          };
+        }
         tableRows.add(
           pw.TableRow(
             children: [
@@ -1729,7 +1752,8 @@ class PdfQuotationBuilder {
         ));
       }
     } else {
-      // Check priceRows for supplementary items (skip HP and Tank)
+      // Legacy quotes store services inline. Count their charges as before,
+      // but the table above has already rendered every row in source order.
       for (final r in q.priceRows) {
         final d = r.description.toLowerCase();
         if (d.contains('heat pump') ||
@@ -1738,42 +1762,10 @@ class PdfQuotationBuilder {
         if (d.contains('tank') || d.contains('storage')) continue;
         if (r.description == '-' || r.description.trim().isEmpty) continue;
 
-        String baseDesc = r.description.trim();
-        final hadExtraInDesc = baseDesc.toLowerCase().contains('extra');
-        final hadIncludedInDesc = baseDesc.toLowerCase().contains('included');
-        baseDesc = baseDesc
-            .replaceAll(
-                RegExp(r'\s*-\s*(Extra|Included|NA)', caseSensitive: false), '')
-            .trim();
-        final isExtraSelection =
-            r.status == PriceRowStatus.extra || hadExtraInDesc;
-        final isCharged = (r.status == PriceRowStatus.extra ||
-                r.status == PriceRowStatus.priced) &&
-            r.amount > 0;
-        final isIncluded = !isCharged &&
-            !isExtraSelection &&
-            (r.status == PriceRowStatus.included || hadIncludedInDesc);
-        final termType = (isCharged || isExtraSelection)
-            ? 'Extra'
-            : (isIncluded ? 'Included' : '');
-        final desc = termType.isNotEmpty ? '$baseDesc - $termType' : baseDesc;
-        final amt =
-            isCharged ? PriceCalculator.formatIndianCurrency(r.amount) : '';
-        if (isCharged) {
+        if ((r.status == PriceRowStatus.extra || r.status == PriceRowStatus.priced) &&
+            r.amount > 0) {
           supplementaryTotal += r.amount;
         }
-        final qtyStr = r.qty > 0 ? '${r.qty}' : '1';
-        final rateStr =
-            r.rate > 0 ? PriceCalculator.formatIndianCurrency(r.rate) : '';
-        tableRows.add(buildExtraRow(
-          (rowIdx++).toString().padLeft(2, '0'),
-          desc,
-          qty: qtyStr,
-          gstStr: isCharged ? '${r.effectiveGstPercent.toStringAsFixed(0)}%' : (isExtraSelection ? '${r.effectiveGstPercent.toStringAsFixed(0)}%' : '-'),
-          rateStr: rateStr,
-          amtStr: amt,
-          isExtra: isExtraSelection,
-        ));
       }
     }
 
@@ -2319,8 +2311,15 @@ class PdfQuotationBuilder {
               }
 
               final dLower = r.description.toLowerCase();
-              final isAioRow = quotation.quoteType == QuoteType.allInOneFloor ||
-                  quotation.quoteType == QuoteType.allInOneWall ||
+              // A quote type describes the system, not every row. Transport
+              // and installation must not inherit the system's model details.
+              final equipmentRow = r.hpKw != null ||
+                  dLower.contains('heat pump') ||
+                  dLower.contains('iz-') ||
+                  r.metadata?['type'] == 'heatPump';
+              final isAioRow = (equipmentRow &&
+                      (quotation.quoteType == QuoteType.allInOneFloor ||
+                          quotation.quoteType == QuoteType.allInOneWall)) ||
                   dLower.contains('all in one') ||
                   dLower.contains('aio') ||
                   r.metadata?['type'] == 'allInOne' ||
@@ -2348,14 +2347,8 @@ class PdfQuotationBuilder {
                 aioModel ??= quotation.allInOneModel;
               }
 
-              final isHpRow = !isAioRow && (
-                  quotation.quoteType == QuoteType.hpOnly ||
-                  quotation.quoteType == QuoteType.hpWithTank ||
-                  dLower.contains('heat pump') ||
-                  dLower.contains('iz-') ||
-                  r.metadata?['type'] == 'heatPump'
-              );
-              final isPoolRow = quotation.quoteType == QuoteType.swimmingPool ||
+              final isHpRow = !isAioRow && equipmentRow;
+              final isPoolRow = (equipmentRow && quotation.quoteType == QuoteType.swimmingPool) ||
                   dLower.contains('swimming') ||
                   dLower.contains('pool') ||
                   r.metadata?['type'] == 'pool';

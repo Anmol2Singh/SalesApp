@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:salesapp/core/widgets/data_refresh_button.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -214,7 +215,7 @@ class _SupportScreenState extends ConsumerState<SupportScreen> {
         elevation: 0,
         automaticallyImplyLeading: false,
         actions: [
-          IconButton(
+          DataRefreshButton(
             icon: const Icon(Icons.refresh, color: Colors.white, size: 22),
             tooltip: 'Refresh Support Info',
             onPressed: () => ref.refresh(companyContactProvider.future),
@@ -223,7 +224,7 @@ class _SupportScreenState extends ConsumerState<SupportScreen> {
         ],
       ),
       body: RefreshIndicator(
-        onRefresh: () async => ref.refresh(companyContactProvider.future),
+        onRefresh: () => refreshWithFeedback(context, () => ref.refresh(companyContactProvider.future)),
         child: SingleChildScrollView(
           physics: const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics()),
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),

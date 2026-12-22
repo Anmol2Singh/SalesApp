@@ -1,6 +1,7 @@
 // lib/features/amc/screens/amc_list_screen.dart
 
 import 'package:flutter/material.dart';
+import 'package:salesapp/core/widgets/data_refresh_button.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -60,10 +61,9 @@ class _AmcListScreenState extends ConsumerState<AmcListScreen> {
               tooltip: 'Export AMC',
               onPressed: () => _exportAmcContracts(amcAsync),
             ),
-          IconButton(
+          DataRefreshButton(
             icon: const Icon(Icons.refresh),
-            onPressed: () =>
-                ref.read(amcNotifierProvider.notifier).refresh(),
+            onPressed: () => reloadState(ref, amcNotifierProvider, ref.read(amcNotifierProvider.notifier).refresh()),
           ),
         ],
       ),
@@ -240,8 +240,7 @@ class _AmcListScreenState extends ConsumerState<AmcListScreen> {
                 }
 
                 return RefreshIndicator(
-                  onRefresh: () =>
-                      ref.read(amcNotifierProvider.notifier).refresh(),
+                  onRefresh: () => refreshWithFeedback(context, () => reloadState(ref, amcNotifierProvider, ref.read(amcNotifierProvider.notifier).refresh())),
                   child: ListView.builder(
                     padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
                     itemCount: filteredContracts.length,

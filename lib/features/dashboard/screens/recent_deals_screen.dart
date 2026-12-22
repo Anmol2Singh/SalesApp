@@ -1,6 +1,7 @@
 // lib/features/dashboard/screens/recent_deals_screen.dart
 
 import 'package:flutter/material.dart';
+import 'package:salesapp/core/widgets/data_refresh_button.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -65,29 +66,17 @@ class _RecentDealsScreenState extends ConsumerState<RecentDealsScreen> {
           onPressed: () => Navigator.of(context).pop(),
         ),
         actions: [
-          IconButton(
+          DataRefreshButton(
             icon: const Icon(Icons.refresh, color: Colors.white),
             tooltip: 'Refresh',
-            onPressed: () {
-              if (isFactory) {
-                ref.invalidate(factoryQueueProvider);
-              } else {
-                ref.invalidate(purchaseQueueProvider);
-              }
-            },
+            onPressed: () => _reloadPage(ref, isFactory),
           ),
           const SizedBox(width: 4),
         ],
       ),
       body: RefreshIndicator(
         color: AppColors.primary,
-        onRefresh: () async {
-          if (isFactory) {
-            ref.invalidate(factoryQueueProvider);
-          } else {
-            ref.invalidate(purchaseQueueProvider);
-          }
-        },
+        onRefresh: () => refreshWithFeedback(context, () => _reloadPage(ref, isFactory)),
         child: Column(
           children: [
             // Search field
@@ -417,5 +406,15 @@ class _RecentDealsScreenState extends ConsumerState<RecentDealsScreen> {
         ),
       ),
     );
+  }
+}
+
+Future<void> _reloadPage(WidgetRef ref, bool isFactory) async {
+  if (isFactory) {
+    ref.invalidate(factoryQueueProvider);
+    await ref.read(factoryQueueProvider.future);
+  } else {
+    ref.invalidate(purchaseQueueProvider);
+    await ref.read(purchaseQueueProvider.future);
   }
 }

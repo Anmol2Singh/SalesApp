@@ -330,85 +330,20 @@ class _PmLedgerTabState extends ConsumerState<PmLedgerTab> {
                 // Export Excel
                 InkWell(
                   onTap: () {
-                    final excelBytes = PmExcelService.exportLedgerToExcel(
+                    final sheet = PmExcelService.ledger(
                       entries: entries,
                       isPurchase: widget.isPurchase,
                     );
-                    if (excelBytes != null) {
-                      final headers = widget.isPurchase
-                          ? [
-                              'Sr',
-                              'Date',
-                              'Payment Type',
-                              'Particulars',
-                              'Bill',
-                              'Quotation Val',
-                              'Paid',
-                            ]
-                          : [
-                              'Sr',
-                              'Date',
-                              'Payment Type',
-                              'Particulars',
-                              'Bill Status',
-                              'Sales M',
-                              'M Outward',
-                              'Order Value',
-                              'Extra Work',
-                              'Received',
-                              'Remarks'
-                            ];
-
-                      final rows = entries.asMap().entries.map((mapEntry) {
-                        final idx = mapEntry.key + 1;
-                        final e = mapEntry.value;
-                        if (widget.isPurchase) {
-                          return [
-                            '$idx',
-                            DateFormat('dd-MM-yyyy').format(e.date),
-                            e.paymentType ?? '-',
-                            e.particulars ?? '-',
-                            e.billReceived ? 'BILL RECEIVED' : (e.paymentBill ? 'PAYMENT BILL' : 'PENDING'),
-                            e.orderValue > 0 ? e.orderValue.toStringAsFixed(2) : '0.00',
-                            e.paymentReceived > 0 ? e.paymentReceived.toStringAsFixed(2) : '0.00',
-                          ];
-                        }
-                        return [
-                          '$idx',
-                          DateFormat('dd-MM-yyyy').format(e.date),
-                          e.paymentType ?? '-',
-                          e.particulars ?? '-',
-                          (e.billSubmitted ? 'Submitted' : 'Pending'),
-                          e.salesMValue > 0
-                              ? e.salesMValue.toStringAsFixed(0)
-                              : '-',
-                          e.mOutwardValue > 0
-                              ? e.mOutwardValue.toStringAsFixed(0)
-                              : '-',
-                          e.orderValue > 0
-                              ? e.orderValue.toStringAsFixed(0)
-                              : '-',
-                          e.extraWorkValue > 0
-                              ? e.extraWorkValue.toStringAsFixed(0)
-                              : '-',
-                          e.paymentReceived > 0
-                              ? e.paymentReceived.toStringAsFixed(0)
-                              : '-',
-                          e.workRemark ?? '-',
-                        ];
-                      }).toList();
-
-                      ExportPreviewDialog.show(
-                        context,
-                        title: widget.isPurchase
-                            ? 'Purchase Ledger — ${widget.project.siteName}'
-                            : 'Project Ledger — ${widget.project.siteName}',
-                        fileName: 'Ledger_${widget.project.siteName}.xlsx',
-                        headers: headers,
-                        rows: rows,
-                        fileBytes: excelBytes,
-                      );
-                    }
+                    ExportPreviewDialog.show(
+                      context,
+                      title: widget.isPurchase
+                          ? 'Purchase Ledger — ${widget.project.siteName}'
+                          : 'Project Ledger — ${widget.project.siteName}',
+                      fileName: 'Ledger_${widget.project.siteName}.xlsx',
+                      headers: sheet.headers,
+                      rows: sheet.preview,
+                      fileBytes: sheet.encode(),
+                    );
                   },
                   borderRadius: BorderRadius.circular(9999),
                   child: Container(

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:salesapp/core/widgets/data_refresh_button.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/theme/app_theme.dart';
 import '../providers/complaints_leaderboard_provider.dart';
@@ -33,10 +34,10 @@ class _ComplaintsLeaderboardScreenState extends ConsumerState<ComplaintsLeaderbo
                 ),
               ),
               actions: [
-                IconButton(
+                DataRefreshButton(
                   icon: const Icon(Icons.refresh, color: Colors.white),
                   tooltip: 'Refresh',
-                  onPressed: () => ref.invalidate(complaintsLeaderboardProvider),
+                  onPressed: () => ref.refresh(complaintsLeaderboardProvider.future),
                 ),
               ],
             ),

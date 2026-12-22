@@ -1,5 +1,6 @@
 // lib/features/auth/screens/splash_screen.dart
 
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -23,6 +24,8 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
   late Animation<double> _fadeAnimation;
   late Animation<double> _scaleAnimation;
   bool _navigationStarted = false;
+  Timer? _fallbackTimer;
+  Timer? _loginTimer;
 
   @override
   void initState() {
@@ -40,7 +43,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
     _controller.forward();
 
     // Offline / slow DNS timeout safety fallback (ensures splash never hangs indefinitely)
-    Future.delayed(const Duration(milliseconds: 3500), () {
+    _fallbackTimer = Timer(const Duration(milliseconds: 3500), () {
       if (mounted && !_navigationStarted) {
         _navigationStarted = true;
         final currentProfile = ref.read(currentProfileProvider);
@@ -55,6 +58,8 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
 
   @override
   void dispose() {
+    _fallbackTimer?.cancel();
+    _loginTimer?.cancel();
     _controller.dispose();
     super.dispose();
   }
@@ -80,7 +85,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
             });
           } else {
             _navigationStarted = true;
-            Future.delayed(const Duration(milliseconds: 1500), () {
+            _loginTimer = Timer(const Duration(milliseconds: 1500), () {
               if (mounted) {
                 context.go(AppRoutes.login);
               }
@@ -90,7 +95,7 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
         loading: () {},
         error: (_, __) {
           _navigationStarted = true;
-          Future.delayed(const Duration(milliseconds: 1500), () {
+          _loginTimer = Timer(const Duration(milliseconds: 1500), () {
             if (mounted) {
               context.go(AppRoutes.login);
             }

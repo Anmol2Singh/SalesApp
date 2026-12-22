@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:salesapp/core/widgets/data_refresh_button.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -65,9 +66,9 @@ class _LeadDetailScreenState extends ConsumerState<LeadDetailScreen> {
     setState(() => _isRefreshing = true);
     try {
       await Future.wait([
-        ref.read(leadsProvider.notifier).load(refresh: false),
-        ref.read(prospectsProvider.notifier).load(refresh: false),
-        ref.read(leadCommunicationsProvider(leadId).notifier).load(),
+        reloadState(ref, leadsProvider, ref.read(leadsProvider.notifier).load(refresh: true)),
+        reloadState(ref, prospectsProvider, ref.read(prospectsProvider.notifier).load(refresh: true)),
+        reloadState(ref, leadCommunicationsProvider(leadId), ref.read(leadCommunicationsProvider(leadId).notifier).load()),
       ]);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -86,6 +87,11 @@ class _LeadDetailScreenState extends ConsumerState<LeadDetailScreen> {
         );
       }
     } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not refresh. Please try again.')),
+        );
+      }
     } finally {
       if (mounted) setState(() => _isRefreshing = false);
     }

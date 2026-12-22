@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:salesapp/features/customer_app/data/models/data_models.dart';
+import 'package:salesapp/features/customer_app/data/models/amc_coverage.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' hide OtpChannel;
 import 'package:uuid/uuid.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:salesapp/core/services/auth_service.dart';
+import 'package:salesapp/core/services/customer_contact_check.dart';
 
 abstract class AuthRepository {
   Stream<String?> get authStateChanges;
@@ -758,11 +760,17 @@ class SupabaseAuthRepository implements AuthRepository {
 }
 
 class SupabaseCustomerRepository implements CustomerRepository {
-  final SupabaseClient _supabase = Supabase.instance.client;
-  static List<Product>? _cachedProducts;
-  static List<Product>? get cachedProducts => _cachedProducts;
+  final SupabaseClient _supabase;
+  SupabaseCustomerRepository({SupabaseClient? client})
+      : _supabase = client ?? Supabase.instance.client;
 
-  Future<String> _resolveCustomerId() async {
+  static String? _cacheOwner;
+  static List<Product>? _cachedProducts;
+  static List<Product>? cachedProductsFor(String? uid) =>
+      uid != null && uid == _cacheOwner ? _cachedProducts : null;
+
+  // Viewing products, bookings or invoices must never register a new customer.
+  Future<String> _resolveCustomerId({bool createIfMissing = false}) async {
     // 1. Check customer portal session phone first
     String? phone = SupabaseAuthRepository.loggedInPhone;
     String? email;
@@ -786,84 +794,26 @@ class SupabaseCustomerRepository implements CustomerRepository {
       email = currentUser?.email;
     }
 
-    if (phone != null && phone.isNotEmpty) {
-      final cleanPhone = phone.replaceAll(RegExp(r'\D'), '');
-      final last10 = cleanPhone.length >= 10 ? cleanPhone.substring(cleanPhone.length - 10) : cleanPhone;
-      
-      try {
-        final response = await _supabase
-            .from('customers')
-            .select('id, phone').isFilter('parent_customer_id', null);
-        
-        for (final row in response as List) {
-          final rowPhone = (row['phone'] as String?)?.replaceAll(RegExp(r'\D'), '') ?? '';
-          if (rowPhone.isNotEmpty && (rowPhone == cleanPhone || cleanPhone.endsWith(rowPhone) || rowPhone.endsWith(cleanPhone) || (last10.isNotEmpty && rowPhone.endsWith(last10)))) {
-            return row['id'] as String;
-          }
-        }
-      } catch (e) {
-        print("Error fetching customers by phone: $e");
-      }
-    }
-
-    if (email != null && email.isNotEmpty) {
-      try {
-        final response = await _supabase
-            .from('customers')
-            .select('id')
-            .eq('email', email)
-            .isFilter('parent_customer_id', null)
-            .limit(1)
-            .maybeSingle();
-        if (response != null) {
-          return response['id'] as String;
-        }
-      } catch (e) {
-        print("Error fetching customer by email: $e");
-      }
-    }
-
-    // Attempt matching customer via user profile name/phone
     String fullName = 'Customer (${phone ?? email})';
-    if (currentUser?.id != null && !currentUser!.id.startsWith('mock-user-')) {
-      try {
-        var profile = await _supabase
-            .from('customer_profiles')
-            .select('full_name, email, phone')
-            .eq('id', currentUser.id)
-            .limit(1)
-            .maybeSingle();
-        profile ??= await _supabase
-              .from('profiles')
-              .select('full_name, email, phone')
-              .eq('id', currentUser.id)
-              .limit(1)
-              .maybeSingle();
-        if (profile != null) {
-          fullName = profile['full_name'] ?? fullName;
-          final pName = (profile['full_name'] as String? ?? '').trim().toLowerCase();
-          final pEmail = (profile['email'] as String? ?? '').trim().toLowerCase();
-          final pPhone = (profile['phone'] as String? ?? '').replaceAll(RegExp(r'\D'), '');
+    if ((phone == null || phone.isEmpty) && currentUser != null) {
+      final profile = await _supabase.from('customer_profiles')
+          .select('full_name, email, phone').eq('id', currentUser.id).maybeSingle()
+          ?? await _supabase.from('profiles')
+              .select('full_name, email, phone').eq('id', currentUser.id).maybeSingle();
+      fullName = profile?['full_name'] ?? fullName;
+      phone = profile?['phone'] ?? phone;
+      email = profile?['email'] ?? email;
+    }
 
-          final custResponse = await _supabase.from('customers').select('id, customer_name, company_name, contact_person, phone, email')
-              .isFilter('parent_customer_id', null);
-          for (final row in (custResponse as List? ?? [])) {
-            final rowName = (row['customer_name'] as String? ?? row['company_name'] as String? ?? row['contact_person'] as String? ?? '').trim().toLowerCase();
-            final rowPhone = (row['phone'] as String?)?.replaceAll(RegExp(r'\D'), '') ?? '';
-            final rowEmail = (row['email'] as String? ?? '').trim().toLowerCase();
-
-            if (pPhone.isNotEmpty && rowPhone.isNotEmpty && (pPhone == rowPhone || pPhone.endsWith(rowPhone) || rowPhone.endsWith(pPhone))) {
-              return row['id'] as String;
-            }
-            if (pEmail.isNotEmpty && rowEmail.isNotEmpty && pEmail == rowEmail) {
-              return row['id'] as String;
-            }
-            if (pName.isNotEmpty && rowName.isNotEmpty && (pName == rowName || rowName.contains(pName) || pName.contains(rowName))) {
-              return row['id'] as String;
-            }
-          }
-        }
-      } catch (_) {}
+    final match = await findExistingCustomer(
+      _supabase,
+      phone: phone ?? '',
+      email: email ?? '',
+    );
+    if (match != null) return match['id'] as String;
+    if (!createIfMissing) return '';
+    if (customerPhoneKey(phone).isEmpty && (email ?? '').trim().isEmpty) {
+      throw StateError('A registered customer contact is required.');
     }
 
     final cleanEmail = (email ?? '').trim().toLowerCase();
@@ -898,19 +848,23 @@ class SupabaseCustomerRepository implements CustomerRepository {
 
   @override
   Future<String> resolveCustomerId() async {
-    return _resolveCustomerId();
+    return _resolveCustomerId(createIfMissing: true);
   }
 
   @override
   Future<List<Product>> getProducts() async {
-    // Try restoring from disk cache if memory cache is empty
-    if (_cachedProducts == null) {
+    final prefs = await SharedPreferences.getInstance();
+    final owner = prefs.getString('customer_session_uid') ?? _supabase.auth.currentUser?.id;
+    if (owner == null || owner.isEmpty) return [];
+    final cacheKey = 'customer_cached_products_json_$owner';
+    var cached = cachedProductsFor(owner);
+    if (cached == null) {
       try {
-        final prefs = await SharedPreferences.getInstance();
-        final cachedJsonStr = prefs.getString('customer_cached_products_json');
-        if (cachedJsonStr != null && cachedJsonStr.isNotEmpty) {
-          final decoded = jsonDecode(cachedJsonStr) as List;
-          _cachedProducts = decoded.map((e) => Product.fromJson(Map<String, dynamic>.from(e as Map))).toList();
+        final raw = prefs.getString(cacheKey);
+        if (raw != null) {
+          cached = (jsonDecode(raw) as List)
+              .map((e) => Product.fromJson(Map<String, dynamic>.from(e as Map)))
+              .toList();
         }
       } catch (_) {}
     }
@@ -935,10 +889,9 @@ class SupabaseCustomerRepository implements CustomerRepository {
       }
 
       String cleanDigits = (sessionPhone ?? '').replaceAll(RegExp(r'\D'), '');
-      String last10 = cleanDigits.length >= 10 ? cleanDigits.substring(cleanDigits.length - 10) : cleanDigits;
 
       String? userEmail = _supabase.auth.currentUser?.email?.trim().toLowerCase();
-      String? userName;
+
       try {
         final currentUid = _supabase.auth.currentUser?.id;
         if (currentUid != null && !currentUid.startsWith('mock-user-')) {
@@ -954,56 +907,34 @@ class SupabaseCustomerRepository implements CustomerRepository {
                 .maybeSingle();
           if (profile != null) {
             userEmail = (profile['email'] as String?)?.trim().toLowerCase() ?? userEmail;
-            userName = (profile['full_name'] as String?)?.trim().toLowerCase();
+
             final pPhone = (profile['phone'] as String?)?.replaceAll(RegExp(r'\D'), '');
             if (cleanDigits.isEmpty && pPhone != null && pPhone.isNotEmpty) {
               cleanDigits = pPhone;
-              last10 = cleanDigits.length >= 10 ? cleanDigits.substring(cleanDigits.length - 10) : cleanDigits;
             }
           }
         }
       } catch (_) {}
 
       final allCustomerIds = <String>{};
-      String? matchedCustomerName = userName;
-
-      // 1. Match from customers table by phone, email, or profile name
-      try {
-        final allCusts = await _supabase.from('customers').select('id, phone, email, customer_name, company_name, contact_person');
-        for (final row in (allCusts as List? ?? [])) {
-          final rowPhone = (row['phone'] as String?)?.replaceAll(RegExp(r'\D'), '') ?? '';
-          final rowEmail = (row['email'] as String?)?.trim().toLowerCase() ?? '';
-          final rowName = (row['customer_name'] as String? ?? row['company_name'] as String? ?? row['contact_person'] as String? ?? '').trim().toLowerCase();
-
-          bool isMatch = false;
-          if (cleanDigits.isNotEmpty && rowPhone.isNotEmpty) {
-            if (rowPhone == cleanDigits || cleanDigits.endsWith(rowPhone) || rowPhone.endsWith(cleanDigits) || (last10.isNotEmpty && rowPhone.endsWith(last10))) {
-              isMatch = true;
-            }
-          }
-          if (userEmail != null && userEmail.isNotEmpty && rowEmail.isNotEmpty) {
-            if (rowEmail == userEmail || (rowEmail.contains('@') && userEmail.contains('@') && rowEmail.split('@').first == userEmail.split('@').first)) {
-              isMatch = true;
-            }
-          }
-          if (userName != null && userName.isNotEmpty && rowName.isNotEmpty) {
-            if (rowName == userName || rowName.contains(userName) || userName.contains(rowName)) {
-              isMatch = true;
-            }
-          }
-          if (isMatch) {
+      // Include related firm profiles, but never infer ownership from a name
+      // or from the part of an email before the @ symbol.
+      final key = customerPhoneKey(cleanDigits);
+      if (key.isNotEmpty) {
+        final matches = await _supabase.from('customers').select('id, phone')
+            .isFilter('deleted_at', null)
+            .ilike('phone', '%${key.split('').join('%')}%');
+        for (final row in matches) {
+          if (customerPhoneKey(row['phone']) == key) {
             allCustomerIds.add(row['id'] as String);
-            matchedCustomerName ??= (row['customer_name'] as String? ?? row['company_name'] as String?)?.trim().toLowerCase();
           }
         }
-      } catch (e) {
-        print("Error resolving customer IDs in getProducts: $e");
       }
 
       // Also get the resolved customer ID
       try {
         final resolvedId = await _resolveCustomerId();
-        allCustomerIds.add(resolvedId);
+        if (resolvedId.isNotEmpty) allCustomerIds.add(resolvedId);
       } catch (_) {}
 
       dynamic response;
@@ -1052,18 +983,8 @@ class SupabaseCustomerRepository implements CustomerRepository {
             final cust = p['customers'] as Map<String, dynamic>?;
             final cPhone = (cust?['phone'] as String?)?.replaceAll(RegExp(r'\D'), '') ?? '';
             final cEmail = (cust?['email'] as String?)?.trim().toLowerCase() ?? '';
-            final cName = (cust?['customer_name'] as String? ?? cust?['company_name'] as String? ?? '').trim().toLowerCase();
-
-            bool pipeMatch = false;
-            if (cleanDigits.isNotEmpty && cPhone.isNotEmpty && (cPhone == cleanDigits || cleanDigits.endsWith(cPhone) || cPhone.endsWith(cleanDigits) || (last10.isNotEmpty && cPhone.endsWith(last10)))) {
-              pipeMatch = true;
-            }
-            if (userEmail != null && userEmail.isNotEmpty && cEmail.isNotEmpty && (cEmail == userEmail || cEmail.split('@').first == userEmail.split('@').first)) {
-              pipeMatch = true;
-            }
-            if (userName != null && userName.isNotEmpty && cName.isNotEmpty && (cName == userName || cName.contains(userName) || userName.contains(cName))) {
-              pipeMatch = true;
-            }
+            final pipeMatch = (key.isNotEmpty && customerPhoneKey(cPhone) == key) ||
+                (key.isEmpty && userEmail != null && userEmail.isNotEmpty && cEmail == userEmail);
             if (pipeMatch) {
               matchingPipes.add(p as Map<String, dynamic>);
             }
@@ -1137,8 +1058,23 @@ class SupabaseCustomerRepository implements CustomerRepository {
         return null;
       }
 
+      final purchases = (response as List? ?? []).whereType<Map<String, dynamic>>().toList();
+      final owners = purchases.map((item) => item['customer_id']).whereType<String>().toSet();
+      var coverage = <String, AmcCoverage>{};
+      if (owners.isNotEmpty) {
+        try {
+          final contracts = await _supabase
+              .from('amc_contracts')
+              .select('id, status, start_date, end_date, amc_number, number_of_visits_included, pipeline_id, product_id, customer_id, amc_service_visits (id, visit_number, scheduled_date, completed_date, status)')
+              .inFilter('customer_id', owners.toList());
+          coverage = AmcCoverage.byPipeline(purchases, contracts, now: DateTime.now());
+        } catch (_) {
+          debugPrint('AMC coverage could not be refreshed.');
+        }
+      }
+
       final list = <Product>[];
-      for (final item in (response as List? ?? [])) {
+      for (final item in purchases) {
         final pipelineId = item['id'] as String;
         final createdAtStr = item['created_at'] as String;
         final purchasedDate = DateTime.tryParse(createdAtStr) ?? DateTime.now();
@@ -1272,38 +1208,16 @@ class SupabaseCustomerRepository implements CustomerRepository {
         final custData = item['customers'] is Map ? Map<String, dynamic>.from(item['customers'] as Map) : null;
         final installationAddress = custData?['address'] as String? ?? soData?['shipping_address'] as String?;
 
-        // AMC Contract info
-        String amcStatus = 'none';
-        DateTime? amcExpiryDate;
-        String serialNumber = pipelineId;
-        int visitsIncluded = 0;
-        int visitsCompleted = 0;
-        List<Map<String, dynamic>> amcVisits = [];
-        final pipeCustId = item['customer_id'] as String?;
-
-        try {
-          final amcRes = await _supabase
-              .from('amc_contracts')
-              .select('id, status, end_date, amc_number, number_of_visits_included, amc_service_visits (id, visit_number, scheduled_date, completed_date, status)')
-              .or('pipeline_id.eq.$pipelineId${pipeCustId != null ? ',customer_id.eq.$pipeCustId' : ''}')
-              .limit(1)
-              .maybeSingle();
-          if (amcRes != null) {
-            final rawStatus = amcRes['status'] as String? ?? 'interested';
-            amcStatus = (rawStatus == 'active' || rawStatus == 'pending_setup') ? 'active' : (rawStatus == 'expired' ? 'expired' : 'none');
-            final amcEndDateStr = amcRes['end_date'] as String?;
-            if (amcEndDateStr != null) {
-              amcExpiryDate = DateTime.tryParse(amcEndDateStr);
-            }
-            serialNumber = amcRes['amc_number'] as String? ?? pipelineId;
-            visitsIncluded = amcRes['number_of_visits_included'] as int? ?? 0;
-            final visitsList = amcRes['amc_service_visits'] as List?;
-            if (visitsList != null) {
-              visitsCompleted = visitsList.where((v) => v['status'] == 'completed').length;
-              amcVisits = visitsList.map((v) => Map<String, dynamic>.from(v as Map)).toList();
-            }
-          }
-        } catch (_) {}
+        // Only server-confirmed coverage can activate service benefits.
+        final plan = coverage[pipelineId];
+        final contract = plan?.contract;
+        final amcStatus = plan?.status ?? 'none';
+        final amcExpiryDate = plan?.expiry;
+        final serialNumber = contract?['amc_number'] as String? ?? pipelineId;
+        final visitsIncluded = contract?['number_of_visits_included'] as int? ?? 0;
+        final amcVisits = (contract?['amc_service_visits'] as List? ?? [])
+            .whereType<Map<String, dynamic>>().toList();
+        final visitsCompleted = amcVisits.where((v) => v['status'] == 'completed').length;
 
         // Extract line items / components purchased with this product
         final List<String> extractedItems = [];
@@ -1373,6 +1287,7 @@ class SupabaseCustomerRepository implements CustomerRepository {
           warrantyStartDate: warrantyStartDate,
           warrantyExpiryDate: warrantyExpiryDate,
           amcStatus: amcStatus,
+          amcContractId: contract?['id'] as String?,
           amcExpiryDate: amcExpiryDate,
           serialNumber: serialNumber,
           category: category,
@@ -1386,99 +1301,9 @@ class SupabaseCustomerRepository implements CustomerRepository {
         ));
       }
 
-      // Link any active AMC contract for this customer
+      // Old customer products use the same verified customer IDs as purchases.
       try {
-        if (allCustomerIds.isNotEmpty) {
-          final allAmc = await _supabase
-              .from('amc_contracts')
-              .select('id, status, end_date, amc_number, number_of_visits_included, pipeline_id, customer_id, amc_service_visits (id, visit_number, scheduled_date, completed_date, status)')
-              .inFilter('customer_id', allCustomerIds.toList());
-          for (final amc in (allAmc as List? ?? [])) {
-            final amcPipeId = amc['pipeline_id'] as String?;
-            final rawStatus = amc['status'] as String? ?? 'interested';
-            final statusStr = (rawStatus == 'active' || rawStatus == 'pending_setup') ? 'active' : (rawStatus == 'expired' ? 'expired' : 'none');
-            final amcEndDate = DateTime.tryParse(amc['end_date'] ?? '');
-            final amcNum = amc['amc_number'] as String?;
-            final visitsIncluded = amc['number_of_visits_included'] as int? ?? 0;
-            final visitsList = amc['amc_service_visits'] as List?;
-            final visitsCompleted = visitsList != null ? visitsList.where((v) => v['status'] == 'completed').length : 0;
-            final amcVisitsList = visitsList != null ? visitsList.map((v) => Map<String, dynamic>.from(v as Map)).toList() : <Map<String, dynamic>>[];
-
-            for (int i = 0; i < list.length; i++) {
-              if (amcPipeId != null && list[i].productId == amcPipeId) {
-                list[i] = list[i].copyWith(
-                  amcStatus: statusStr,
-                  amcExpiryDate: amcEndDate ?? list[i].amcExpiryDate,
-                  serialNumber: amcNum ?? list[i].serialNumber,
-                  numberOfVisitsIncluded: visitsIncluded,
-                  numberOfVisitsCompleted: visitsCompleted,
-                  amcVisits: amcVisitsList,
-                );
-              } else if (list[i].amcStatus == 'none' && statusStr == 'active') {
-                list[i] = list[i].copyWith(
-                  amcStatus: statusStr,
-                  amcExpiryDate: amcEndDate ?? list[i].amcExpiryDate,
-                  serialNumber: amcNum ?? list[i].serialNumber,
-                  numberOfVisitsIncluded: visitsIncluded,
-                  numberOfVisitsCompleted: visitsCompleted,
-                  amcVisits: amcVisitsList,
-                );
-              }
-            }
-          }
-        }
-      } catch (_) {}
-
-      // Also link any recently paid / availed AMCs from local session storage
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        final rawAvailed = prefs.getString('customer_availed_amcs_json');
-        if (rawAvailed != null && rawAvailed.isNotEmpty) {
-          final availedList = jsonDecode(rawAvailed) as List;
-          for (final record in availedList) {
-            final pId = record['product_id'] as String?;
-            final pName = (record['product_name'] as String? ?? '').toLowerCase();
-            final endDate = DateTime.tryParse(record['end_date'] ?? '');
-            final amcNum = record['amc_number'] as String?;
-            final planTitle = record['plan_title'] as String? ?? 'Standard Plan';
-            final visitsIncluded = record['visits_included'] as int? ?? 2;
-
-            for (int i = 0; i < list.length; i++) {
-              final matchesId = (pId != null && pId.isNotEmpty && list[i].productId == pId);
-              final matchesName = (pName.isNotEmpty && list[i].productName.toLowerCase().contains(pName));
-              if (matchesId || matchesName || list.length == 1) {
-                list[i] = list[i].copyWith(
-                  amcStatus: 'active',
-                  amcExpiryDate: endDate ?? list[i].amcExpiryDate ?? DateTime.now().add(const Duration(days: 365)),
-                  amcContractId: amcNum,
-                  amcPlanTitle: planTitle,
-                  serialNumber: (amcNum != null && amcNum.isNotEmpty) ? amcNum : list[i].serialNumber,
-                  numberOfVisitsIncluded: visitsIncluded,
-                  numberOfVisitsCompleted: 0,
-                );
-              }
-            }
-          }
-        }
-      } catch (e) {
-        debugPrint('Error linking locally availed AMCs: $e');
-      }
-
-      // Append products for Old Customers (stored in customers.notes)
-      try {
-        final Set<String> targetCustomerIds = Set<String>.from(allCustomerIds);
-        if (cleanDigits.isNotEmpty) {
-          try {
-            final custsByPhone = await _supabase
-                .from('customers')
-                .select('id')
-                .or('phone.eq.$cleanDigits,phone.ilike.%$last10');
-            for (final r in (custsByPhone as List? ?? [])) {
-              if (r['id'] != null) targetCustomerIds.add(r['id'] as String);
-            }
-          } catch (_) {}
-        }
-
+        final targetCustomerIds = allCustomerIds;
         if (targetCustomerIds.isNotEmpty) {
           final oldCusts = await _supabase
               .from('customers')
@@ -1573,28 +1398,23 @@ class SupabaseCustomerRepository implements CustomerRepository {
         debugPrint('Error loading old customer products in getProducts: $e');
       }
 
+      _cacheOwner = owner;
       _cachedProducts = list;
       try {
-        final prefs = await SharedPreferences.getInstance();
-        if (list.isNotEmpty) {
-          final jsonList = list.map((p) => p.toJson()).toList();
-          await prefs.setString('customer_cached_products_json', jsonEncode(jsonList));
-        } else {
-          await prefs.remove('customer_cached_products_json');
-        }
+        await prefs.setString(cacheKey, jsonEncode(list.map((p) => p.toJson()).toList()));
       } catch (_) {}
 
       return list;
     } catch (e) {
       print("Error fetching purchased products: $e");
-      return _cachedProducts ?? [];
+      return cached ?? [];
     }
   }
 
   @override
   Future<void> requestAmc({required String packageTitle, String? productId}) async {
     try {
-      final customerId = await _resolveCustomerId();
+      final customerId = await _resolveCustomerId(createIfMissing: true);
 
       final customerData = await _supabase
           .from('customers')
@@ -1628,22 +1448,20 @@ class SupabaseCustomerRepository implements CustomerRepository {
         print("Error querying staff for notification: $e");
       }
 
-      if (userIdsToNotify.isNotEmpty) {
-        try {
-          final notifs = userIdsToNotify.map((uid) => {
+      if (userIdsToNotify.isEmpty) {
+        throw StateError('No AMC contact available.');
+      }
+      await _supabase.from('notifications').insert([
+        for (final uid in userIdsToNotify)
+          {
             'user_id': uid,
             'title': 'New AMC Package Request 🛡️',
             'body': 'Customer $custName ($custPhone) has requested $packageTitle.',
             'type': 'amc_package_request',
             'is_read': false,
             'created_at': DateTime.now().toIso8601String(),
-          }).toList();
-
-          await _supabase.from('notifications').insert(notifs);
-        } catch (e) {
-          print("Error inserting notifications: $e");
-        }
-      }
+          },
+      ]);
 
       final currentUser = _supabase.auth.currentUser;
       if (currentUser != null) {
@@ -1667,10 +1485,10 @@ class SupabaseCustomerRepository implements CustomerRepository {
   Future<List<Product>> getAdvertisementProducts() async {
     try {
       final customerId = await _resolveCustomerId();
-      final pipelinesResponse = await _supabase
-          .from('sales_pipelines')
-          .select('product_id')
-          .eq('customer_id', customerId);
+      final pipelinesResponse = customerId.isEmpty
+          ? const <Map<String, dynamic>>[]
+          : await _supabase.from('sales_pipelines').select('product_id')
+              .eq('customer_id', customerId);
       
       final purchasedProductIds = (pipelinesResponse as List)
           .map((item) => item['product_id'] as String)
@@ -1764,9 +1582,8 @@ class SupabaseCustomerRepository implements CustomerRepository {
 
           // Check if matches resolved customerId OR customer phone
           final matchesId = itemCustId.isNotEmpty && itemCustId == customerId;
-          final matchesPhone = cleanCustPhone.isNotEmpty && itemCustPhone.isNotEmpty &&
-              (itemCustPhone == cleanCustPhone || itemCustPhone.endsWith(cleanCustPhone) || cleanCustPhone.endsWith(itemCustPhone) ||
-               (last10CustPhone.isNotEmpty && itemCustPhone.endsWith(last10CustPhone)));
+          final matchesPhone = last10CustPhone.isNotEmpty &&
+              customerPhoneKey(itemCustPhone) == last10CustPhone;
 
           if (!matchesId && !matchesPhone) continue;
 
@@ -2037,28 +1854,15 @@ class SupabaseCustomerRepository implements CustomerRepository {
               .select('id, quotation_number, customer_name, customer_phone, grand_total, line_items, created_at, order_date, status, pipeline_id, is_final, deleted_at')
               .or('customer_phone.eq.$cleanDigits,customer_phone.ilike.%$last10');
           for (final q in (qByPhone as List? ?? [])) {
-            if (!quotRows.any((existing) => existing['id'] == q['id'])) {
+            if (last10.isNotEmpty && customerPhoneKey(q['customer_phone']) == last10 &&
+                !quotRows.any((existing) => existing['id'] == q['id'])) {
               quotRows.add(q);
             }
           }
         } catch (_) {}
       }
 
-      // Query by customer name
-      if (sessionName != null && sessionName.trim().isNotEmpty && customerPipeIds.isEmpty) {
-        try {
-          final qByName = await _supabase
-              .from('quotations')
-              .select('id, quotation_number, customer_name, customer_phone, grand_total, line_items, created_at, order_date, status, pipeline_id, is_final, deleted_at')
-              .ilike('customer_name', '%${sessionName.trim()}%');
-          for (final q in (qByName as List? ?? [])) {
-            if (!quotRows.any((existing) => existing['id'] == q['id'])) {
-              quotRows.add(q);
-            }
-          }
-        } catch (_) {}
-      }
-
+      // A name alone is not enough to link an invoice to this account.
       for (final q in quotRows) {
         if (q['deleted_at'] != null) continue;
 
@@ -2100,10 +1904,11 @@ class SupabaseCustomerRepository implements CustomerRepository {
 
         for (final item in rawLineItems) {
           if (item is Map) {
-            final desc = item['description']?.toString() ?? 'Equipment';
+            final desc = (item['description'] ?? item['item_name'])?.toString() ?? 'Equipment';
             if (mainProductName.isEmpty) mainProductName = desc;
-            final qty = (item['qty'] as num?)?.toInt() ?? 1;
-            final price = (item['unit_price'] as num? ?? item['item_rate'] as num? ?? item['total'] as num? ?? 0.0).toDouble();
+            final qty = ((item['qty'] ?? item['quantity']) as num?)?.toInt() ?? 1;
+            final price = ((item['unit_price'] ?? item['rate'] ?? item['item_rate']) as num?)?.toDouble() ??
+                ((item['total'] ?? item['amount'] ?? 0) as num).toDouble() / (qty > 0 ? qty : 1);
             lineItems.add({'name': desc, 'qty': qty, 'price': price});
           }
         }
@@ -2224,7 +2029,7 @@ class SupabaseCustomerRepository implements CustomerRepository {
 
   @override
   Future<void> createServiceRequest(ServiceRequest request) async {
-    final customerId = await _resolveCustomerId();
+    final customerId = await _resolveCustomerId(createIfMissing: true);
 
     final customerProfile = await _supabase.from('customers').select().eq('id', customerId).maybeSingle();
     final customerName = customerProfile != null ? customerProfile['customer_name'] : 'Unknown Customer';
@@ -2351,7 +2156,7 @@ class SupabaseCustomerRepository implements CustomerRepository {
   @override
   Future<void> requestAmcService({required String productId, String? pipelineId}) async {
     try {
-      final customerId = await _resolveCustomerId();
+      final customerId = await _resolveCustomerId(createIfMissing: true);
       
       final customerData = await _supabase
           .from('customers')

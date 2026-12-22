@@ -1,4 +1,6 @@
 import 'dart:math';
+import 'package:salesapp/core/widgets/data_refresh_button.dart';
+import '../../attendance/providers/attendance_providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -333,15 +335,18 @@ class AdminDashboardScreen extends ConsumerWidget {
             actions: [
               Padding(
                 padding: const EdgeInsets.only(top: 14),
-                child: IconButton(
+                child: DataRefreshButton(
                   icon:
                       const Icon(Icons.refresh, color: Colors.white, size: 22),
                   tooltip: 'Refresh Data',
-                  onPressed: () {
-                    ref.invalidate(dashboardStatsProvider);
-                    ref.read(leadsProvider.notifier).load(refresh: true);
-                    ref.read(prospectsProvider.notifier).load(refresh: true);
-                  },
+                  onPressed: () => Future.wait<void>([
+                    ref.refresh(dashboardStatsProvider.future),
+                    ref.refresh(productInquiriesProvider.future),
+                    reloadState(ref, leadsProvider, ref.read(leadsProvider.notifier).load(refresh: true)),
+                    reloadState(ref, prospectsProvider, ref.read(prospectsProvider.notifier).load(refresh: true)),
+                    reloadState(ref, pipelinesNotifierProvider, ref.read(pipelinesNotifierProvider.notifier).refresh()),
+                    ref.read(complaintsProvider.notifier).load(refresh: true, throwOnError: true),
+                  ]),
                 ),
               ),
               Padding(
@@ -915,6 +920,13 @@ class _QuickActionsGrid extends ConsumerWidget {
             color: const Color(0xFF4F46E5),
             onTap: () => context.push(AppRoutes.assignedWork),
           ),
+          if (ref.watch(attendanceAllowedProvider))
+            _QuickActionBtn(
+              label: 'Attendance',
+              icon: Icons.punch_clock_outlined,
+              color: const Color(0xFF0D9488),
+              onTap: () => context.push(AppRoutes.attendanceDashboard),
+            ),
           _QuickActionBtn(
             label: 'Daily Tasks',
             icon: Icons.fact_check_outlined,
@@ -2221,14 +2233,14 @@ class _CustomerProductInterestsSection extends ConsumerWidget {
                       ),
                     ),
                     const SizedBox(width: 4),
-                    IconButton(
+                    DataRefreshButton(
                       icon: const Icon(Icons.refresh,
                           size: 18, color: AppColors.textSecondary),
                       tooltip: 'Refresh inquiries',
                       padding: EdgeInsets.zero,
                       constraints:
                           const BoxConstraints(minWidth: 28, minHeight: 28),
-                      onPressed: () => ref.invalidate(productInquiriesProvider),
+                      onPressed: () => ref.refresh(productInquiriesProvider.future),
                     ),
                   ],
                 ),

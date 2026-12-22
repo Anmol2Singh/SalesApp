@@ -999,6 +999,17 @@ class _AppShellState extends ConsumerState<AppShell> {
                     badgeCount: unreadCount,
                   ),
 
+                if (perms.can(PermissionKeys.attendanceView))
+                  _buildNavItemTile(
+                    route: AppRoutes.attendanceDashboard,
+                    label: 'Attendance',
+                    icon: const Icon(Icons.punch_clock_outlined),
+                    selectedIcon: const Icon(Icons.punch_clock),
+                    selectedTextColor: selectedTextColor,
+                    unselectedTextColor: unselectedTextColor,
+                    selectedBgColor: selectedBgColor,
+                  ),
+
                 // Specific role tasks for technicians, factory, purchase, boq
                 if (isTechnician) ...[
                   _buildNavItemTile(

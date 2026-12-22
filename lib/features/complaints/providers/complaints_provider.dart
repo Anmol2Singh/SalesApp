@@ -27,7 +27,10 @@ class ComplaintsNotifier extends StateNotifier<List<Complaint>> {
     } catch (_) {}
   }
 
-  Future<void> _loadFromDatabase({bool refresh = false}) async {
+  int _loadVersion = 0;
+  Future<void> _loadFromDatabase({bool refresh = false, bool throwOnError = false}) async {
+    if (!mounted) return;
+    final version = ++_loadVersion;
     ref.read(complaintsLoadingProvider.notifier).state = true;
 
     try {
@@ -36,11 +39,15 @@ class ComplaintsNotifier extends StateNotifier<List<Complaint>> {
       final dbComplaints = (response as List).map((json) => Complaint.fromJson(json)).toList();
 
       // Directly update state from Supabase database - no local cache resurrection
+      if (!mounted || version != _loadVersion) return;
       state = dbComplaints;
     } catch (e) {
+      if (throwOnError) rethrow;
       debugPrint('Error loading complaints from Supabase: $e');
     } finally {
-      ref.read(complaintsLoadingProvider.notifier).state = false;
+      if (mounted && version == _loadVersion) {
+        ref.read(complaintsLoadingProvider.notifier).state = false;
+      }
     }
   }
 
@@ -294,8 +301,8 @@ class ComplaintsNotifier extends StateNotifier<List<Complaint>> {
     }
   }
 
-  Future<void> load({bool refresh = false}) async {
-    await _loadFromDatabase(refresh: refresh);
+  Future<void> load({bool refresh = false, bool throwOnError = false}) async {
+    await _loadFromDatabase(refresh: refresh, throwOnError: throwOnError);
   }
 }
 

@@ -10,7 +10,7 @@ import '../../providers/pm_mode_provider.dart';
 import '../../providers/pm_company_provider.dart';
 import '../../providers/pm_providers.dart';
 import '../../data/services/pm_pdf_service.dart';
-import '../../data/services/pm_excel_service.dart';
+import '../widgets/pm_excel_preview_modal.dart';
 import '../widgets/pm_button.dart';
 import '../widgets/pm_card.dart';
 import '../widgets/pm_badge.dart';
@@ -297,10 +297,14 @@ class _PmFilterScreenState extends ConsumerState<PmFilterScreen> {
                   const SizedBox(height: 16),
 
                   // Results Header
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    runSpacing: 8,
                     children: [
                       Row(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
                           Text('Matching Results', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: pm.foreground)),
                           const SizedBox(width: 8),
@@ -334,10 +338,15 @@ class _PmFilterScreenState extends ConsumerState<PmFilterScreen> {
                             variant: PmButtonVariant.outline,
                             size: PmButtonSize.sm,
                             onPressed: () {
-                              final bytes = PmExcelService.exportDirectoryToExcel(records: filtered, isPurchase: isPurchase);
-                              if (bytes != null) {
-                                Printing.sharePdf(bytes: bytes, filename: 'Filtered_Records.xlsx');
-                              }
+                              showDialog<void>(
+                                context: context,
+                                builder: (_) => PmExcelPreviewModal(
+                                  records: filtered,
+                                  isPurchase: isPurchase,
+                                  companyName: activeCompany.name,
+                                  filtered: true,
+                                ),
+                              );
                             },
                             child: const Row(
                               mainAxisSize: MainAxisSize.min,

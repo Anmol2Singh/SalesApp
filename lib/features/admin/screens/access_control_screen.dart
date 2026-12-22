@@ -46,6 +46,8 @@ class _AccessControlScreenState extends ConsumerState<AccessControlScreen> {
   Map<String, bool> _savedOverrides = {};
   Map<String, bool> _draftOverrides = {};
   bool _isSaving = false;
+  bool _loadingOverrides = false;
+  bool _loadFailed = false;
 
   // Accordion expansion state keyed by module.id (all collapsed by default)
   final Set<String> _expandedModules = {};
@@ -158,7 +160,7 @@ class _AccessControlScreenState extends ConsumerState<AccessControlScreen> {
   }
 
   Future<void> _selectUser(Profile user, {bool isWide = true}) async {
-    if (_selectedUser?.id == user.id) return;
+    if (_isSaving || _selectedUser?.id == user.id) return;
     if (_hasUnsavedChanges) {
       final action = await _confirmUnsavedDialog();
       if (action == null) return; // cancelled
@@ -168,27 +170,36 @@ class _AccessControlScreenState extends ConsumerState<AccessControlScreen> {
       }
     }
 
+    if (!mounted) return;
     setState(() {
       _selectedUser = user;
       _savedOverrides = {};
       _draftOverrides = {};
       _expandedModules.clear();
     });
+    await _loadPermissions(user);
+  }
 
+  Future<void> _loadPermissions(Profile user) async {
+    setState(() {
+      _loadingOverrides = true;
+      _loadFailed = false;
+    });
     try {
       final dbOverrides =
-          await ref.read(userOverridesProvider(user.id).future);
+          await ref.refresh(userOverridesProvider(user.id).future);
       if (mounted && _selectedUser?.id == user.id) {
-        setState(() => _syncOverridesFromDb(dbOverrides));
+        setState(() {
+          _syncOverridesFromDb(dbOverrides);
+          _loadingOverrides = false;
+        });
       }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Could not load overrides: $e'),
-            backgroundColor: AppColors.error,
-          ),
-        );
+    } catch (_) {
+      if (mounted && _selectedUser?.id == user.id) {
+        setState(() {
+          _loadingOverrides = false;
+          _loadFailed = true;
+        });
       }
     }
   }
@@ -228,7 +239,9 @@ class _AccessControlScreenState extends ConsumerState<AccessControlScreen> {
 
   Future<bool> _saveChanges() async {
     final user = _selectedUser;
-    if (user == null || _isSaving) return false;
+    if (user == null || _isSaving || _loadingOverrides || _loadFailed) {
+      return false;
+    }
 
     final upserts = <String, bool>{};
     final deletes = <String>[];
@@ -1059,10 +1072,12 @@ class _AccessControlScreenState extends ConsumerState<AccessControlScreen> {
                                       ),
                                     ),
                                     const SizedBox(height: 5),
-                                    Row(
+                                    Wrap(
+                                      spacing: 6,
+                                      runSpacing: 4,
+                                      crossAxisAlignment: WrapCrossAlignment.center,
                                       children: [
                                         _RoleBadge(role: user.primaryRole),
-                                        const SizedBox(width: 6),
                                         if (customCount > 0)
                                           Container(
                                             padding: const EdgeInsets.symmetric(
@@ -1164,6 +1179,30 @@ class _AccessControlScreenState extends ConsumerState<AccessControlScreen> {
     required List<Profile> allUsers,
     required bool isWide,
   }) {
+    if (_loadingOverrides) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_loadFailed) {
+      return Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(20),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text('Could not load permissions for ${user.fullName}.',
+                textAlign: TextAlign.center),
+            const SizedBox(height: 10),
+            FilledButton(
+              onPressed: () => _loadPermissions(user),
+              child: const Text('Retry'),
+            ),
+            if (!isWide)
+              TextButton(
+                onPressed: () => setState(() => _selectedUser = null),
+                child: const Text('Change User'),
+              ),
+          ]),
+        ),
+      );
+    }
     final canEdit = _canEditTarget(caller, user);
     final visibleModules = _visibleModulesForUser(user);
 
@@ -1183,7 +1222,7 @@ class _AccessControlScreenState extends ConsumerState<AccessControlScreen> {
         visibleModules.every((m) => _expandedModules.contains(m.id));
     final bottomSafePad = MediaQuery.of(context).padding.bottom;
 
-    return Stack(
+    final editor = Stack(
       children: [
         Column(
           children: [
@@ -1591,6 +1630,7 @@ class _AccessControlScreenState extends ConsumerState<AccessControlScreen> {
           ),
       ],
     );
+    return AbsorbPointer(absorbing: _isSaving, child: editor);
   }
 
   List<_FilteredModule> _getFilteredModules(Profile user) {
@@ -1705,7 +1745,10 @@ class _AccessControlScreenState extends ConsumerState<AccessControlScreen> {
                           ),
                         ),
                         const SizedBox(height: 2),
-                        Row(
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 3,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             Text(
                               '$moduleAllowed of $total allowed',
@@ -1718,7 +1761,6 @@ class _AccessControlScreenState extends ConsumerState<AccessControlScreen> {
                               ),
                             ),
                             if (moduleCustom > 0) ...[
-                              const SizedBox(width: 6),
                               Container(
                                 padding: const EdgeInsets.symmetric(
                                     horizontal: 6, vertical: 1),

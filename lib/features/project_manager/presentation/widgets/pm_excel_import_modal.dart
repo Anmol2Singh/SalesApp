@@ -1,11 +1,12 @@
-import 'dart:typed_data';
+import '../../../../core/services/excel_report.dart';
+import '../../../../core/services/excel_file.dart';
 import 'package:excel/excel.dart' hide Border, BorderStyle;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
-import 'package:printing/printing.dart';
 import '../../providers/pm_company_provider.dart';
+import '../../data/services/pm_excel_service.dart';
 import '../../providers/pm_providers.dart';
 
 class PmExcelImportModal extends ConsumerStatefulWidget {
@@ -22,16 +23,12 @@ class _PmExcelImportModalState extends ConsumerState<PmExcelImportModal> {
   List<Map<String, dynamic>> _parsedRecords = [];
   bool _isLoading = false;
 
-  void _downloadTemplate() {
-    final excel = Excel.createExcel();
+  bool _downloading = false;
+
+  Future<void> _downloadTemplate() async {
+    if (_downloading) return;
     final sheetName =
         widget.isPurchase ? 'Vendors_Template' : 'Customers_Template';
-    final defaultSheet = excel.getDefaultSheet();
-    final sheet = excel[sheetName];
-    if (defaultSheet != null && defaultSheet != sheetName) {
-      excel.delete(defaultSheet);
-    }
-
     final headers = [
       'ID Number',
       'Site Name',
@@ -49,18 +46,6 @@ class _PmExcelImportModalState extends ConsumerState<PmExcelImportModal> {
       'Remark',
     ];
 
-    for (int i = 0; i < headers.length; i++) {
-      final cell =
-          sheet.cell(CellIndex.indexByColumnRow(columnIndex: i, rowIndex: 0));
-      cell.value = TextCellValue(headers[i]);
-      cell.cellStyle = CellStyle(
-        bold: true,
-        backgroundColorHex: ExcelColor.fromHexString('#005CE6'),
-        fontColorHex: ExcelColor.fromHexString('#FFFFFF'),
-      );
-    }
-
-    // Add sample row
     final sample = [
       '1001',
       'GREEN TECH SOLAR',
@@ -70,26 +55,26 @@ class _PmExcelImportModalState extends ConsumerState<PmExcelImportModal> {
       'Insiya Trading Corporation',
       'GREEN TECH CORP',
       'Solar Water Heater',
-      '250000',
+      250000,
       'GI Pressurized Tank 500ltr',
-      '2',
+      2,
       'SOLAR WATER HEATER 700/38',
-      '45',
+      45,
       'Initial Site Installation',
     ];
 
-    for (int c = 0; c < sample.length; c++) {
-      sheet
-          .cell(CellIndex.indexByColumnRow(columnIndex: c, rowIndex: 1))
-          .value = TextCellValue(sample[c]);
-    }
-
-    final bytes = excel.save();
-    if (bytes != null) {
-      Printing.sharePdf(
-        bytes: Uint8List.fromList(bytes),
-        filename: 'Project_Manager_Import_Template.xlsx',
-      );
+    setState(() => _downloading = true);
+    try {
+      final bytes =
+          ReportSheet(sheetName, headers, [sample], moneyColumns: {8}).encode();
+      await ExcelFile.download('Project_Manager_Import_Template.xlsx', bytes);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('Could not save the template. Please try again.')));
+      }
+    } finally {
+      if (mounted) setState(() => _downloading = false);
     }
   }
 
@@ -109,6 +94,19 @@ class _PmExcelImportModalState extends ConsumerState<PmExcelImportModal> {
       for (final table in excel.tables.keys) {
         final rows = excel.tables[table]!.rows;
         if (rows.length <= 1) continue;
+        if (PmExcelService.isDirectoryHeader(
+            rows.first.map((c) => c?.value?.toString().trim() ?? ''))) {
+          if (!mounted) return;
+          setState(() {
+            _selectedFileName = null;
+            _parsedRecords = [];
+          });
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text(
+                'This is a directory export. Please use the import template to match the correct fields.'),
+          ));
+          return;
+        }
 
         for (int r = 1; r < rows.length; r++) {
           final row = rows[r];
@@ -269,7 +267,7 @@ class _PmExcelImportModalState extends ConsumerState<PmExcelImportModal> {
                       ],
                     ),
                     InkWell(
-                      onTap: _downloadTemplate,
+                      onTap: _downloading ? null : _downloadTemplate,
                       borderRadius: BorderRadius.circular(9999),
                       child: Container(
                         padding: const EdgeInsets.symmetric(

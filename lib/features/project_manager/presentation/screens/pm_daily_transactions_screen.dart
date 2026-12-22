@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:salesapp/core/widgets/data_refresh_button.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -209,7 +210,8 @@ class _PmDailyTransactionsScreenState extends ConsumerState<PmDailyTransactionsS
                   final netBalance = totalCredit - totalDebit;
 
                   return RefreshIndicator(
-                    onRefresh: () async => ref.invalidate(pmDailyTransactionsListProvider),
+                    onRefresh: () => refreshWithFeedback(context,
+                        () => ref.refresh(pmDailyTransactionsListProvider.future)),
                     child: ListView(
                       padding: const EdgeInsets.all(16),
                       children: [

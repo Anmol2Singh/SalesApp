@@ -6,6 +6,8 @@ import 'package:go_router/go_router.dart';
 import '../router/app_router.dart';
 import '../theme/app_theme.dart';
 import '../../features/auth/providers/auth_provider.dart';
+import '../../features/customer_app/data/providers/app_providers.dart' as portal;
+import '../../features/customer_app/data/repositories/app_repositories.dart';
 
 Future<void> confirmAndSignOut(BuildContext context, WidgetRef ref) async {
   final confirm = await showDialog<bool>(
@@ -83,10 +85,14 @@ Future<void> confirmAndSignOut(BuildContext context, WidgetRef ref) async {
       ),
     );
 
+    final container = ProviderScope.containerOf(context, listen: false);
     try {
       await ref.read(authControllerProvider.notifier).signOut();
     } catch (_) {}
 
+    SupabaseAuthRepository.loggedInPhone = null;
+    container.invalidate(portal.authRepositoryProvider);
+    container.invalidate(authStateProvider);
     if (context.mounted) {
       context.go(AppRoutes.login);
     }

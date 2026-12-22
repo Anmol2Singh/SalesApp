@@ -4,15 +4,15 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
-import 'package:intl/intl.dart';
+import '../services/excel_file.dart';
+import 'excel_preview_table.dart';
 import 'package:printing/printing.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import '../theme/app_theme.dart';
 import '../utils/file_folder_helper.dart';
 
-class ExportPreviewDialog extends StatelessWidget {
+class ExportPreviewDialog extends StatefulWidget {
   final String title;
   final String fileName;
   final List<String> headers;
@@ -51,39 +51,47 @@ class ExportPreviewDialog extends StatelessWidget {
     );
   }
 
-  Future<void> _shareFile(BuildContext context) async {
-    try {
-      final tempDir = await getTemporaryDirectory();
-      final file = File('${tempDir.path}/$fileName');
-      await file.writeAsBytes(fileBytes, flush: true);
+  @override
+  State<ExportPreviewDialog> createState() => _ExportPreviewDialogState();
+}
 
-      await Share.shareXFiles(
-        [XFile(file.path)],
-        subject: '$title — ${DateFormat('dd MMM yyyy').format(DateTime.now())}',
-      );
-    } catch (e) {
-      if (context.mounted) {
+class _ExportPreviewDialogState extends State<ExportPreviewDialog> {
+  String get title => widget.title;
+  String get fileName => widget.fileName;
+  List<String> get headers => widget.headers;
+  List<List<String>> get rows => widget.rows;
+  List<int> get fileBytes => widget.fileBytes;
+  bool _busy = false;
+
+  Future<void> _run(Future<void> Function(BuildContext) action) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await action(context);
+    } catch (_) {
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error sharing file: $e'), backgroundColor: AppColors.error),
+          const SnackBar(
+              content: Text('Could not export file. Please try again.')),
         );
       }
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
+  Future<void> _shareFile(BuildContext context) =>
+      ExcelFile.share(context, fileName, Uint8List.fromList(fileBytes));
+
   Future<void> _downloadFile(BuildContext context) async {
-    final safeName = fileName.replaceAll(RegExp(r'[/\\?%*:|"<>]'), '_');
+    final safeName = ExcelFile.safeName(fileName);
     try {
       File? savedFile;
       String locationName = 'Downloads';
       String folderPath = '';
 
       if (kIsWeb) {
-        final xfile = XFile.fromData(
-          Uint8List.fromList(fileBytes),
-          name: safeName,
-          mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        );
-        await Share.shareXFiles([xfile], subject: safeName);
+        await ExcelFile.download(safeName, Uint8List.fromList(fileBytes));
         if (context.mounted) {
           Navigator.pop(context);
           ScaffoldMessenger.of(context).showSnackBar(
@@ -155,7 +163,9 @@ class ExportPreviewDialog extends StatelessWidget {
     } catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error saving file: $e'), backgroundColor: AppColors.error),
+          SnackBar(
+              content: Text('Error saving file: $e'),
+              backgroundColor: AppColors.error),
         );
       }
     }
@@ -169,16 +179,23 @@ class ExportPreviewDialog extends StatelessWidget {
           pageFormat: PdfPageFormat.a4.landscape,
           margin: const pw.EdgeInsets.all(24),
           build: (pw.Context ctx) => [
-            pw.Text(title, style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold)),
+            pw.Text(title,
+                style:
+                    pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold)),
             pw.SizedBox(height: 12),
             pw.TableHelper.fromTextArray(
               headers: headers,
               data: rows,
-              headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 9, color: PdfColors.white),
-              headerDecoration: const pw.BoxDecoration(color: PdfColor.fromInt(0xFF1E1B4B)),
+              headerStyle: pw.TextStyle(
+                  fontWeight: pw.FontWeight.bold,
+                  fontSize: 9,
+                  color: PdfColors.white),
+              headerDecoration:
+                  const pw.BoxDecoration(color: PdfColor.fromInt(0xFF1E1B4B)),
               cellStyle: const pw.TextStyle(fontSize: 8.5),
               cellAlignment: pw.Alignment.centerLeft,
-              cellPadding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+              cellPadding:
+                  const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 4),
             ),
           ],
         ),
@@ -191,7 +208,9 @@ class ExportPreviewDialog extends StatelessWidget {
     } catch (e) {
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Print failed: $e'), backgroundColor: AppColors.error),
+          SnackBar(
+              content: Text('Print failed: $e'),
+              backgroundColor: AppColors.error),
         );
       }
     }
@@ -200,7 +219,8 @@ class ExportPreviewDialog extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.85),
+      constraints:
+          BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.85),
       decoration: const BoxDecoration(
         color: AppColors.surface,
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
@@ -215,10 +235,11 @@ class ExportPreviewDialog extends StatelessWidget {
                 Container(
                   padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
-                    color: const Color(0xFF0284C7).withOpacity(0.12),
+                    color: const Color(0xFF0284C7).withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  child: const Icon(Icons.table_chart_outlined, color: Color(0xFF0284C7), size: 24),
+                  child: const Icon(Icons.table_chart_outlined,
+                      color: Color(0xFF0284C7), size: 24),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -227,6 +248,8 @@ class ExportPreviewDialog extends StatelessWidget {
                     children: [
                       Text(
                         title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           fontFamily: 'Inter',
                           fontSize: 17,
@@ -236,6 +259,8 @@ class ExportPreviewDialog extends StatelessWidget {
                       ),
                       Text(
                         '$fileName • ${rows.length} ${rows.length == 1 ? 'record' : 'records'}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           fontFamily: 'Inter',
                           fontSize: 12,
@@ -254,59 +279,28 @@ class ExportPreviewDialog extends StatelessWidget {
           ),
           const Divider(height: 1),
 
-          // Scrollable Preview Table
-          Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.vertical,
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.all(16),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(10),
-                  child: DataTable(
-                    headingRowColor: WidgetStateProperty.all(const Color(0xFF1E1B4B)),
-                    headingTextStyle: const TextStyle(
-                      fontFamily: 'Inter',
-                      fontWeight: FontWeight.bold,
-                      fontSize: 12,
-                      color: Colors.white,
-                    ),
-                    dataTextStyle: const TextStyle(
-                      fontFamily: 'Inter',
-                      fontSize: 12,
-                      color: AppColors.textPrimary,
-                    ),
-                    columnSpacing: 20,
-                    horizontalMargin: 16,
-                    border: TableBorder.all(color: AppColors.border.withOpacity(0.6), width: 0.5),
-                    columns: headers.map((h) => DataColumn(label: Text(h))).toList(),
-                    rows: rows.map((row) {
-                      return DataRow(
-                        cells: row.map((cell) => DataCell(Text(cell.isEmpty ? '-' : cell))).toList(),
-                      );
-                    }).toList(),
-                  ),
-                ),
-              ),
-            ),
-          ),
+          Expanded(child: ExcelPreviewTable(headers: headers, rows: rows)),
 
           const Divider(height: 1),
 
+          if (_busy) const LinearProgressIndicator(minHeight: 2),
           // Action Buttons
           SafeArea(
             child: Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 14),
               child: Row(
                 children: [
                   Expanded(
                     child: OutlinedButton.icon(
                       style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        padding: const EdgeInsets.symmetric(
+                            vertical: 14, horizontal: 2),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10)),
                         side: const BorderSide(color: AppColors.primary),
                       ),
-                      icon: const Icon(Icons.download_rounded, size: 18, color: AppColors.primary),
+                      icon: const Icon(Icons.download_rounded,
+                          size: 18, color: AppColors.primary),
                       label: const Text(
                         'Download',
                         style: TextStyle(
@@ -316,18 +310,21 @@ class ExportPreviewDialog extends StatelessWidget {
                           color: AppColors.primary,
                         ),
                       ),
-                      onPressed: () => _downloadFile(context),
+                      onPressed: _busy ? null : () => _run(_downloadFile),
                     ),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: OutlinedButton.icon(
                       style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        padding: const EdgeInsets.symmetric(
+                            vertical: 14, horizontal: 2),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10)),
                         side: const BorderSide(color: Color(0xFF0F172A)),
                       ),
-                      icon: const Icon(Icons.print_outlined, size: 18, color: Color(0xFF0F172A)),
+                      icon: const Icon(Icons.print_outlined,
+                          size: 18, color: Color(0xFF0F172A)),
                       label: const Text(
                         'Print',
                         style: TextStyle(
@@ -337,7 +334,7 @@ class ExportPreviewDialog extends StatelessWidget {
                           color: Color(0xFF0F172A),
                         ),
                       ),
-                      onPressed: () => _printTable(context),
+                      onPressed: _busy ? null : () => _run(_printTable),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -346,10 +343,13 @@ class ExportPreviewDialog extends StatelessWidget {
                       style: ElevatedButton.styleFrom(
                         backgroundColor: AppColors.primary,
                         foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                        padding: const EdgeInsets.symmetric(
+                            vertical: 14, horizontal: 2),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10)),
                       ),
-                      icon: const Icon(Icons.share_outlined, size: 18, color: Colors.white),
+                      icon: const Icon(Icons.share_outlined,
+                          size: 18, color: Colors.white),
                       label: const Text(
                         'Share File',
                         style: TextStyle(
@@ -358,7 +358,7 @@ class ExportPreviewDialog extends StatelessWidget {
                           fontSize: 13,
                         ),
                       ),
-                      onPressed: () => _shareFile(context),
+                      onPressed: _busy ? null : () => _run(_shareFile),
                     ),
                   ),
                 ],

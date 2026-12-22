@@ -1,23 +1,29 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
-import '../../data/services/pm_pdf_service.dart';
+import '../../data/services/pm_directory_export.dart';
 
 class PmPdfColumnsConfigDialog extends StatefulWidget {
   final bool isPurchase;
+  final PmExportFormat format;
+  final bool showConfirmation;
 
   const PmPdfColumnsConfigDialog({
     super.key,
     this.isPurchase = false,
+    this.format = PmExportFormat.pdf,
+    this.showConfirmation = true,
   });
 
   @override
-  State<PmPdfColumnsConfigDialog> createState() => _PmPdfColumnsConfigDialogState();
+  State<PmPdfColumnsConfigDialog> createState() =>
+      _PmPdfColumnsConfigDialogState();
 }
 
 class _PmPdfColumnsConfigDialogState extends State<PmPdfColumnsConfigDialog> {
   final Map<String, bool> _selected = {};
   bool _loading = true;
   bool _saving = false;
+  String? _error;
 
   @override
   void initState() {
@@ -26,7 +32,7 @@ class _PmPdfColumnsConfigDialogState extends State<PmPdfColumnsConfigDialog> {
   }
 
   Future<void> _loadConfig() async {
-    final cols = await PmPdfService.loadPdfExportColumns();
+    final cols = await widget.format.loadColumns();
     if (mounted) {
       setState(() {
         _selected.addAll(cols);
@@ -36,65 +42,59 @@ class _PmPdfColumnsConfigDialogState extends State<PmPdfColumnsConfigDialog> {
   }
 
   Future<void> _handleSave() async {
+    if (_saving || !_selected.containsValue(true)) return;
     setState(() => _saving = true);
-    await PmPdfService.savePdfExportColumns(_selected);
-    if (mounted) {
-      setState(() => _saving = false);
+    try {
+      await widget.format.saveColumns(_selected);
+      if (!mounted) return;
       Navigator.of(context).pop(true);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('✅ PDF export columns configuration saved!'),
-          backgroundColor: Color(0xFF10B981),
-        ),
-      );
+      if (!widget.showConfirmation) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('${widget.format.label} export columns saved.'),
+        backgroundColor: const Color(0xFF047857),
+      ));
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _error = 'Could not save settings. Please try again.';
+        });
+      }
     }
   }
 
-  Widget _buildCheckRow(PmPdfColumnDef col) {
-    final isChecked = _selected[col.key] ?? col.defaultEnabled;
-    final label = (widget.isPurchase && col.purchaseLabel != null) ? col.purchaseLabel! : col.label;
-
-    return InkWell(
-      onTap: () {
-        setState(() {
-          _selected[col.key] = !isChecked;
-        });
-      },
-      borderRadius: BorderRadius.circular(6),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-        child: Row(
-          children: [
-            Container(
-              width: 18,
-              height: 18,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: isChecked ? const Color(0xFF005CE6) : Colors.transparent,
-                border: Border.all(
-                  color: isChecked ? const Color(0xFF005CE6) : const Color(0xFF94A3B8),
-                  width: 1.5,
-                ),
-              ),
-              child: isChecked
-                  ? const Icon(Icons.check, size: 12, color: Colors.white)
-                  : null,
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Text(
-                label,
-                style: const TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: Color(0xFF0F172A),
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ],
+  Widget _buildCheckRow(PmDirectoryColumn col) {
+    final checked = _selected[col.key] ?? col.defaultEnabled;
+    return Semantics(
+      checked: checked,
+      child: InkWell(
+        onTap: _saving
+            ? null
+            : () => setState(() {
+                  _selected[col.key] = !checked;
+                  _error = null;
+                }),
+        borderRadius: BorderRadius.circular(6),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 44),
+          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+          child: Row(
+            children: [
+              Icon(checked ? Icons.check_circle : Icons.radio_button_unchecked,
+                  color: checked
+                      ? const Color(0xFF005CE6)
+                      : const Color(0xFF94A3B8),
+                  size: 20),
+              const SizedBox(width: 10),
+              Expanded(
+                  child: Text(col.heading(widget.isPurchase),
+                      style: const TextStyle(
+                          fontFamily: 'Inter',
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF0F172A)))),
+            ],
+          ),
         ),
       ),
     );
@@ -114,102 +114,98 @@ class _PmPdfColumnsConfigDialogState extends State<PmPdfColumnsConfigDialog> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
-              // Header
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Row(
-                    children: [
-                      Icon(LucideIcons.settings, size: 20, color: Color(0xFF005CE6)),
-                      SizedBox(width: 8),
-                      Text(
-                        'PDF Export Columns',
-                        style: TextStyle(
-                          fontFamily: 'Inter',
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
-                          color: Color(0xFF0F172A),
-                        ),
-                      ),
-                    ],
+                  const Icon(LucideIcons.settings,
+                      size: 20, color: Color(0xFF005CE6)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text('${widget.format.label} Export Columns',
+                        style: const TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF0F172A))),
                   ),
                   IconButton(
-                    icon: const Icon(LucideIcons.x, size: 18, color: Color(0xFF64748B)),
-                    onPressed: () => Navigator.of(context).pop(),
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(),
+                    tooltip: 'Close',
+                    icon: const Icon(LucideIcons.x,
+                        size: 18, color: Color(0xFF64748B)),
+                    onPressed:
+                        _saving ? null : () => Navigator.of(context).pop(),
                   ),
                 ],
               ),
-              const SizedBox(height: 10),
-
-              // Subtitle
-              const Text(
-                'Select the columns you want to include when exporting the Homepage and Filter Directory to PDF.',
-                style: TextStyle(
-                  fontFamily: 'Inter',
-                  fontSize: 12.5,
-                  color: Color(0xFF64748B),
-                  height: 1.4,
-                ),
-              ),
-              const SizedBox(height: 16),
-
-              // Checklist box
+              const SizedBox(height: 6),
               Expanded(
                 child: _loading
-                    ? const Center(child: CircularProgressIndicator(color: Color(0xFF005CE6)))
-                    : Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF8FAFC),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: const Color(0xFFE2E8F0)),
-                        ),
-                        child: Scrollbar(
-                          thumbVisibility: true,
-                          child: SingleChildScrollView(
-                            child: Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                // Left Column
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: PmPdfService.leftPdfColumns
-                                        .map((col) => _buildCheckRow(col))
-                                        .toList(),
-                                  ),
-                                ),
-                                const SizedBox(width: 16),
-                                // Right Column
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: PmPdfService.rightPdfColumns
-                                        .map((col) => _buildCheckRow(col))
-                                        .toList(),
-                                  ),
-                                ),
-                              ],
+                    ? const Center(
+                        child:
+                            CircularProgressIndicator(color: Color(0xFF005CE6)))
+                    : SingleChildScrollView(
+                        primary: false,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                                'Select the columns to include when exporting the directory and filtered results to ${widget.format.label}.',
+                                style: const TextStyle(
+                                    fontFamily: 'Inter',
+                                    fontSize: 12.5,
+                                    color: Color(0xFF64748B),
+                                    height: 1.4)),
+                            const SizedBox(height: 16),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 10),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF8FAFC),
+                                borderRadius: BorderRadius.circular(12),
+                                border:
+                                    Border.all(color: const Color(0xFFE2E8F0)),
+                              ),
+                              child: LayoutBuilder(
+                                  builder: (context, constraints) {
+                                final two = constraints.maxWidth >= 350;
+                                return Wrap(
+                                  spacing: 12,
+                                  children: [
+                                    for (final col
+                                        in PmDirectoryColumn.pickerOrder)
+                                      SizedBox(
+                                        width: two
+                                            ? (constraints.maxWidth - 12) / 2
+                                            : constraints.maxWidth,
+                                        child: _buildCheckRow(col),
+                                      ),
+                                  ],
+                                );
+                              }),
                             ),
-                          ),
+                          ],
                         ),
                       ),
               ),
-              const SizedBox(height: 18),
-
+              if (_error != null ||
+                  (!_loading && !_selected.containsValue(true)))
+                Text(_error ?? 'Select at least one column.',
+                    style: const TextStyle(
+                        color: Color(0xFFB91C1C), fontSize: 12)),
+              const SizedBox(height: 12),
               // Actions
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
+              Wrap(
+                alignment: WrapAlignment.end,
                 children: [
                   OutlinedButton(
-                    onPressed: () => Navigator.of(context).pop(),
+                    onPressed:
+                        _saving ? null : () => Navigator.of(context).pop(),
                     style: OutlinedButton.styleFrom(
                       foregroundColor: const Color(0xFF0F172A),
                       side: const BorderSide(color: Color(0xFFCBD5E1)),
-                      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9999)),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 18, vertical: 11),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(9999)),
                     ),
                     child: const Text(
                       'Cancel',
@@ -222,19 +218,24 @@ class _PmPdfColumnsConfigDialogState extends State<PmPdfColumnsConfigDialog> {
                   ),
                   const SizedBox(width: 10),
                   ElevatedButton(
-                    onPressed: _saving ? null : _handleSave,
+                    onPressed: _saving || !_selected.containsValue(true)
+                        ? null
+                        : _handleSave,
                     style: ElevatedButton.styleFrom(
                       backgroundColor: const Color(0xFF005CE6),
                       foregroundColor: Colors.white,
                       elevation: 0,
-                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 11),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9999)),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 20, vertical: 11),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(9999)),
                     ),
                     child: _saving
                         ? const SizedBox(
                             width: 16,
                             height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2, color: Colors.white),
                           )
                         : const Text(
                             'Save Config',

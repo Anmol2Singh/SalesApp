@@ -1,6 +1,7 @@
 // lib/core/services/excel_service.dart
 
 import 'dart:convert';
+import 'excel_report.dart';
 import 'package:flutter/material.dart';
 import 'package:excel/excel.dart';
 import 'package:intl/intl.dart';
@@ -16,13 +17,8 @@ import '../models/product.dart';
 import '../widgets/export_preview_dialog.dart';
 
 class ExcelService {
-  static final _currencyFormat = NumberFormat('#,##,##0.00', 'en_IN');
-  static final _dateFormat = DateFormat('dd/MM/yyyy HH:mm');
-
-  static Future<void> exportPipelines(BuildContext context, List<SalesPipeline> pipelines) async {
-    final excel = Excel.createExcel();
-    final sheet = excel['Deals'];
-
+  static Future<void> exportPipelines(
+      BuildContext context, List<SalesPipeline> pipelines) async {
     final headers = [
       'Deal ID',
       'Customer',
@@ -38,21 +34,10 @@ class ExcelService {
       'Last Updated',
     ];
 
-    for (int i = 0; i < headers.length; i++) {
-      final cell = sheet.cell(CellIndex.indexByColumnRow(columnIndex: i, rowIndex: 0));
-      cell.value = TextCellValue(headers[i]);
-      cell.cellStyle = CellStyle(
-        bold: true,
-        backgroundColorHex: ExcelColor.fromHexString('#1E3A5F'),
-        fontColorHex: ExcelColor.fromHexString('#FFFFFF'),
-      );
-    }
-
-    final List<List<String>> previewRows = [];
+    final rows = <List<Object?>>[];
 
     for (int rowIdx = 0; rowIdx < pipelines.length; rowIdx++) {
       final p = pipelines[rowIdx];
-      final row = rowIdx + 1;
 
       final data = [
         p.id,
@@ -65,45 +50,33 @@ class ExcelService {
         p.currentStep.displayName,
         p.status.displayName,
         p.createdByProfile?.fullName ?? '',
-        _dateFormat.format(p.createdAt),
-        _dateFormat.format(p.updatedAt),
+        p.createdAt,
+        p.updatedAt,
       ];
 
-      previewRows.add(data);
-
-      for (int colIdx = 0; colIdx < data.length; colIdx++) {
-        final cell = sheet.cell(
-          CellIndex.indexByColumnRow(columnIndex: colIdx, rowIndex: row),
-        );
-        cell.value = TextCellValue(data[colIdx]);
-        if (row.isEven) {
-          cell.cellStyle =
-              CellStyle(backgroundColorHex: ExcelColor.fromHexString('#F8FAFC'));
-        }
-      }
+      rows.add(data);
     }
 
-    final fileBytes = excel.save();
-    if (fileBytes == null) throw Exception('Failed to generate Excel file');
+    final report = ReportSheet('Deals', headers, rows);
+    final fileBytes = report.encode();
 
-    final fileName = 'IZYHEAT_Deals_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.xlsx';
+    final fileName =
+        'IZYHEAT_Deals_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.xlsx';
 
     if (context.mounted) {
       ExportPreviewDialog.show(
         context,
-        title: 'Export Preview â€” Deals',
+        title: 'Export Preview — Deals',
         fileName: fileName,
         headers: headers,
-        rows: previewRows,
+        rows: report.preview,
         fileBytes: fileBytes,
       );
     }
   }
 
-  static Future<void> exportCustomers(BuildContext context, List<Customer> customers) async {
-    final excel = Excel.createExcel();
-    final sheet = excel['Customers'];
-
+  static Future<void> exportCustomers(
+      BuildContext context, List<Customer> customers) async {
     final headers = [
       'Company / Customer Name',
       'Contact Person',
@@ -117,21 +90,10 @@ class ExcelService {
       'Notes',
     ];
 
-    for (int i = 0; i < headers.length; i++) {
-      final cell = sheet.cell(CellIndex.indexByColumnRow(columnIndex: i, rowIndex: 0));
-      cell.value = TextCellValue(headers[i]);
-      cell.cellStyle = CellStyle(
-        bold: true,
-        backgroundColorHex: ExcelColor.fromHexString('#1E3A5F'),
-        fontColorHex: ExcelColor.fromHexString('#FFFFFF'),
-      );
-    }
-
-    final List<List<String>> previewRows = [];
+    final rows = <List<Object?>>[];
 
     for (int rowIdx = 0; rowIdx < customers.length; rowIdx++) {
       final c = customers[rowIdx];
-      final row = rowIdx + 1;
 
       final data = [
         c.companyName,
@@ -142,41 +104,33 @@ class ExcelService {
         c.gstNumber ?? '',
         c.salesmanName ?? c.createdBy,
         c.assignedToName ?? '-',
-        _dateFormat.format(c.createdAt),
+        c.createdAt,
         c.notes ?? '',
       ];
 
-      previewRows.add(data);
-
-      for (int colIdx = 0; colIdx < data.length; colIdx++) {
-        final cell = sheet.cell(
-          CellIndex.indexByColumnRow(columnIndex: colIdx, rowIndex: row),
-        );
-        cell.value = TextCellValue(data[colIdx]);
-      }
+      rows.add(data);
     }
 
-    final fileBytes = excel.save();
-    if (fileBytes == null) throw Exception('Failed to generate Excel file');
+    final report = ReportSheet('Customers', headers, rows);
+    final fileBytes = report.encode();
 
-    final fileName = 'IZYHEAT_Customers_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.xlsx';
+    final fileName =
+        'IZYHEAT_Customers_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.xlsx';
 
     if (context.mounted) {
       ExportPreviewDialog.show(
         context,
-        title: 'Export Preview â€” Customers',
+        title: 'Export Preview — Customers',
         fileName: fileName,
         headers: headers,
-        rows: previewRows,
+        rows: report.preview,
         fileBytes: fileBytes,
       );
     }
   }
 
-  static Future<void> exportProspects(BuildContext context, List<Prospect> prospects) async {
-    final excel = Excel.createExcel();
-    final sheet = excel['Prospects'];
-
+  static Future<void> exportProspects(
+      BuildContext context, List<Prospect> prospects) async {
     final headers = [
       'Prospect Name',
       'Phone',
@@ -192,21 +146,11 @@ class ExcelService {
       'Converted to Lead',
     ];
 
-    for (int i = 0; i < headers.length; i++) {
-      final cell = sheet.cell(CellIndex.indexByColumnRow(columnIndex: i, rowIndex: 0));
-      cell.value = TextCellValue(headers[i]);
-      cell.cellStyle = CellStyle(
-        bold: true,
-        backgroundColorHex: ExcelColor.fromHexString('#1E3A5F'),
-        fontColorHex: ExcelColor.fromHexString('#FFFFFF'),
-      );
-    }
-
-    final List<List<String>> previewRows = [];
+    final rows = <List<Object?>>[];
 
     for (int rowIdx = 0; rowIdx < prospects.length; rowIdx++) {
       final p = prospects[rowIdx];
-      final row = rowIdx + 1;
+
       final data = [
         p.name,
         p.phone,
@@ -217,40 +161,34 @@ class ExcelService {
         p.source,
         p.createdByName ?? p.createdBy,
         p.assignedByName ?? p.assignedTo ?? '-',
-        _dateFormat.format(p.createdAt),
+        p.createdAt,
         p.notes ?? '',
         p.convertedToLeadId != null ? 'Yes' : 'No',
       ];
 
-      previewRows.add(data);
-
-      for (int colIdx = 0; colIdx < data.length; colIdx++) {
-        final cell = sheet.cell(CellIndex.indexByColumnRow(columnIndex: colIdx, rowIndex: row));
-        cell.value = TextCellValue(data[colIdx]);
-      }
+      rows.add(data);
     }
 
-    final fileBytes = excel.save();
-    if (fileBytes == null) throw Exception('Failed to generate Excel file');
+    final report = ReportSheet('Prospects', headers, rows);
+    final fileBytes = report.encode();
 
-    final fileName = 'Prospects_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.xlsx';
+    final fileName =
+        'Prospects_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.xlsx';
 
     if (context.mounted) {
       ExportPreviewDialog.show(
         context,
-        title: 'Export Preview â€” Prospects',
+        title: 'Export Preview — Prospects',
         fileName: fileName,
         headers: headers,
-        rows: previewRows,
+        rows: report.preview,
         fileBytes: fileBytes,
       );
     }
   }
 
-  static Future<void> exportLeads(BuildContext context, List<Lead> leads, List<Prospect> prospects) async {
-    final excel = Excel.createExcel();
-    final sheet = excel['Leads'];
-
+  static Future<void> exportLeads(
+      BuildContext context, List<Lead> leads, List<Prospect> prospects) async {
     final headers = [
       'Prospect / Contact',
       'Phone',
@@ -266,32 +204,29 @@ class ExcelService {
       'Converted to Customer',
     ];
 
-    for (int i = 0; i < headers.length; i++) {
-      final cell = sheet.cell(CellIndex.indexByColumnRow(columnIndex: i, rowIndex: 0));
-      cell.value = TextCellValue(headers[i]);
-      cell.cellStyle = CellStyle(
-        bold: true,
-        backgroundColorHex: ExcelColor.fromHexString('#1E3A5F'),
-        fontColorHex: ExcelColor.fromHexString('#FFFFFF'),
-      );
-    }
-
-    final List<List<String>> previewRows = [];
+    final rows = <List<Object?>>[];
 
     for (int rowIdx = 0; rowIdx < leads.length; rowIdx++) {
       final l = leads[rowIdx];
-      final p = prospects.where((p) => p.id == l.prospectId || (p.phone.isNotEmpty && p.phone == l.contactPhone)).firstOrNull;
+      final p = prospects
+          .where((p) =>
+              p.id == l.prospectId ||
+              (p.phone.isNotEmpty && p.phone == l.contactPhone))
+          .firstOrNull;
       final displayName = (l.prospectName != null && l.prospectName!.isNotEmpty)
           ? l.prospectName!
           : (p?.name ?? 'Lead');
-      final displayPhone = (l.contactPhone != null && l.contactPhone!.isNotEmpty)
-          ? l.contactPhone!
-          : (p?.phone ?? '');
+      final displayPhone =
+          (l.contactPhone != null && l.contactPhone!.isNotEmpty)
+              ? l.contactPhone!
+              : (p?.phone ?? '');
 
       String productDisplay = l.productName;
       if (l.components != null && l.components!.isNotEmpty) {
         final compNames = l.components!
-            .map((c) => c is Map ? (c['display_name'] ?? c['product_name'])?.toString() : null)
+            .map((c) => c is Map
+                ? (c['display_name'] ?? c['product_name'])?.toString()
+                : null)
             .whereType<String>()
             .where((s) => s.isNotEmpty)
             .toList();
@@ -300,51 +235,44 @@ class ExcelService {
         }
       }
 
-      final row = rowIdx + 1;
       final data = [
         displayName,
         displayPhone,
         p?.address ?? '',
         productDisplay,
         l.status,
-        _currencyFormat.format(l.estimatedValue),
+        l.estimatedValue,
         l.createdByName ?? l.createdBy,
         l.assignedByName ?? l.assignedTo ?? '-',
-        l.expectedDate != null ? _dateFormat.format(l.expectedDate!) : '',
-        _dateFormat.format(l.createdAt),
+        l.expectedDate,
+        l.createdAt,
         l.notes ?? '',
         (l.convertedToCustomerId != null || l.status == 'Won') ? 'Yes' : 'No',
       ];
 
-      previewRows.add(data);
-
-      for (int colIdx = 0; colIdx < data.length; colIdx++) {
-        final cell = sheet.cell(CellIndex.indexByColumnRow(columnIndex: colIdx, rowIndex: row));
-        cell.value = TextCellValue(data[colIdx]);
-      }
+      rows.add(data);
     }
 
-    final fileBytes = excel.save();
-    if (fileBytes == null) throw Exception('Failed to generate Excel file');
+    final report = ReportSheet('Leads', headers, rows, moneyColumns: {5});
+    final fileBytes = report.encode();
 
-    final fileName = 'Leads_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.xlsx';
+    final fileName =
+        'Leads_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.xlsx';
 
     if (context.mounted) {
       ExportPreviewDialog.show(
         context,
-        title: 'Export Preview â€” Leads',
+        title: 'Export Preview — Leads',
         fileName: fileName,
         headers: headers,
-        rows: previewRows,
+        rows: report.preview,
         fileBytes: fileBytes,
       );
     }
   }
 
-  static Future<void> exportCrmCustomers(BuildContext context, List<Lead> leads, List<Prospect> prospects) async {
-    final excel = Excel.createExcel();
-    final sheet = excel['CRM Customers'];
-
+  static Future<void> exportCrmCustomers(
+      BuildContext context, List<Lead> leads, List<Prospect> prospects) async {
     final headers = [
       'Customer Name',
       'Product',
@@ -358,17 +286,7 @@ class ExcelService {
       'Won Date',
     ];
 
-    for (int i = 0; i < headers.length; i++) {
-      final cell = sheet.cell(CellIndex.indexByColumnRow(columnIndex: i, rowIndex: 0));
-      cell.value = TextCellValue(headers[i]);
-      cell.cellStyle = CellStyle(
-        bold: true,
-        backgroundColorHex: ExcelColor.fromHexString('#1E3A5F'),
-        fontColorHex: ExcelColor.fromHexString('#FFFFFF'),
-      );
-    }
-
-    final List<List<String>> previewRows = [];
+    final rows = <List<Object?>>[];
 
     for (int rowIdx = 0; rowIdx < leads.length; rowIdx++) {
       final l = leads[rowIdx];
@@ -376,11 +294,11 @@ class ExcelService {
       final displayName = (l.prospectName != null && l.prospectName!.isNotEmpty)
           ? l.prospectName!
           : (p?.name ?? 'Customer');
-      final displayPhone = (l.contactPhone != null && l.contactPhone!.isNotEmpty)
-          ? l.contactPhone!
-          : (p?.phone ?? '');
+      final displayPhone =
+          (l.contactPhone != null && l.contactPhone!.isNotEmpty)
+              ? l.contactPhone!
+              : (p?.phone ?? '');
 
-      final row = rowIdx + 1;
       final data = [
         displayName,
         l.productName,
@@ -388,41 +306,36 @@ class ExcelService {
         p?.email ?? '',
         p?.address ?? '',
         p?.gst ?? '',
-        _currencyFormat.format(l.estimatedValue),
+        l.estimatedValue,
         l.createdByName ?? l.createdBy,
         l.assignedByName ?? l.assignedTo ?? '-',
-        _dateFormat.format(l.updatedAt),
+        l.updatedAt,
       ];
 
-      previewRows.add(data);
-
-      for (int colIdx = 0; colIdx < data.length; colIdx++) {
-        final cell = sheet.cell(CellIndex.indexByColumnRow(columnIndex: colIdx, rowIndex: row));
-        cell.value = TextCellValue(data[colIdx]);
-      }
+      rows.add(data);
     }
 
-    final fileBytes = excel.save();
-    if (fileBytes == null) throw Exception('Failed to generate Excel file');
+    final report =
+        ReportSheet('CRM Customers', headers, rows, moneyColumns: {6});
+    final fileBytes = report.encode();
 
-    final fileName = 'CRMCustomers_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.xlsx';
+    final fileName =
+        'CRMCustomers_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.xlsx';
 
     if (context.mounted) {
       ExportPreviewDialog.show(
         context,
-        title: 'Export Preview â€” CRM Customers',
+        title: 'Export Preview — CRM Customers',
         fileName: fileName,
         headers: headers,
-        rows: previewRows,
+        rows: report.preview,
         fileBytes: fileBytes,
       );
     }
   }
 
-  static Future<void> exportComplaints(BuildContext context, List<Complaint> complaints) async {
-    final excel = Excel.createExcel();
-    final sheet = excel['Complaints'];
-
+  static Future<void> exportComplaints(
+      BuildContext context, List<Complaint> complaints) async {
     final headers = [
       'Ticket Number',
       'Title',
@@ -438,21 +351,11 @@ class ExcelService {
       'Date Logged',
     ];
 
-    for (int i = 0; i < headers.length; i++) {
-      final cell = sheet.cell(CellIndex.indexByColumnRow(columnIndex: i, rowIndex: 0));
-      cell.value = TextCellValue(headers[i]);
-      cell.cellStyle = CellStyle(
-        bold: true,
-        backgroundColorHex: ExcelColor.fromHexString('#1E3A5F'),
-        fontColorHex: ExcelColor.fromHexString('#FFFFFF'),
-      );
-    }
-
-    final List<List<String>> previewRows = [];
+    final rows = <List<Object?>>[];
 
     for (int rowIdx = 0; rowIdx < complaints.length; rowIdx++) {
       final c = complaints[rowIdx];
-      final row = rowIdx + 1;
+
       final data = [
         c.ticketNumber,
         c.title,
@@ -465,29 +368,25 @@ class ExcelService {
         c.technicianName ?? 'Unassigned',
         c.source,
         c.tatRemaining,
-        _dateFormat.format(c.createdAt),
+        c.createdAt,
       ];
 
-      previewRows.add(data);
-
-      for (int colIdx = 0; colIdx < data.length; colIdx++) {
-        final cell = sheet.cell(CellIndex.indexByColumnRow(columnIndex: colIdx, rowIndex: row));
-        cell.value = TextCellValue(data[colIdx]);
-      }
+      rows.add(data);
     }
 
-    final fileBytes = excel.save();
-    if (fileBytes == null) throw Exception('Failed to generate Excel file');
+    final report = ReportSheet('Complaints', headers, rows);
+    final fileBytes = report.encode();
 
-    final fileName = 'Complaints_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.xlsx';
+    final fileName =
+        'Complaints_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.xlsx';
 
     if (context.mounted) {
       ExportPreviewDialog.show(
         context,
-        title: 'Export Preview â€” Complaints',
+        title: 'Export Preview — Complaints',
         fileName: fileName,
         headers: headers,
-        rows: previewRows,
+        rows: report.preview,
         fileBytes: fileBytes,
       );
     }
@@ -499,9 +398,6 @@ class ExcelService {
     required String userName,
     required String dateStr,
   }) async {
-    final excel = Excel.createExcel();
-    final sheet = excel['Activity Summary'];
-
     final headers = [
       'Activity Category',
       'Count',
@@ -509,133 +405,106 @@ class ExcelService {
       'Period',
     ];
 
-    for (int i = 0; i < headers.length; i++) {
-      final cell = sheet.cell(CellIndex.indexByColumnRow(columnIndex: i, rowIndex: 0));
-      cell.value = TextCellValue(headers[i]);
-      cell.cellStyle = CellStyle(
-        bold: true,
-        backgroundColorHex: ExcelColor.fromHexString('#1E3A5F'),
-        fontColorHex: ExcelColor.fromHexString('#FFFFFF'),
-      );
-    }
-
     final summaryRows = [
-      ['Daily Tasks Completed', data.dailyTasks.length.toString(), userName, dateStr],
-      ['Prospects Added', data.prospects.length.toString(), userName, dateStr],
-      ['Leads Added', data.leads.length.toString(), userName, dateStr],
-      ['Lead Communications Logged', data.communications.length.toString(), userName, dateStr],
-      ['Deals Created', data.pipelines.length.toString(), userName, dateStr],
-      ['Customers Added', data.customers.length.toString(), userName, dateStr],
-      ['Complaints Handled', data.complaints.length.toString(), userName, dateStr],
-      ['Deal Steps Completed', data.stepAuditLogs.length.toString(), userName, dateStr],
+      ['Daily Tasks Completed', data.dailyTasks.length, userName, dateStr],
+      ['Prospects Added', data.prospects.length, userName, dateStr],
+      ['Leads Added', data.leads.length, userName, dateStr],
+      [
+        'Lead Communications Logged',
+        data.communications.length,
+        userName,
+        dateStr
+      ],
+      ['Deals Created', data.pipelines.length, userName, dateStr],
+      ['Customers Added', data.customers.length, userName, dateStr],
+      ['Complaints Handled', data.complaints.length, userName, dateStr],
+      ['Deal Steps Completed', data.stepAuditLogs.length, userName, dateStr],
     ];
 
-    for (int r = 0; r < summaryRows.length; r++) {
-      for (int c = 0; c < summaryRows[r].length; c++) {
-        final cell = sheet.cell(CellIndex.indexByColumnRow(columnIndex: c, rowIndex: r + 1));
-        cell.value = TextCellValue(summaryRows[r][c]);
-      }
-    }
+    final report = ReportSheet('Activity Summary', headers, summaryRows);
+    DateTime? date(Object? raw) =>
+        DateTime.tryParse(raw?.toString() ?? '')?.toLocal();
+    final fileBytes = ExcelReport.encode([
+      report,
+      if (data.dailyTasks.isNotEmpty)
+        ReportSheet('Daily Tasks', [
+          'Sr. No.',
+          'Customer / Prospect',
+          'Task Description',
+          'Completed At',
+          'Staff Member',
+          'Role'
+        ], [
+          for (final (i, task) in data.dailyTasks.indexed)
+            [
+              i + 1,
+              task['customer_name'] ?? '-',
+              task['task_description'] ?? '-',
+              date(task['completed_at']),
+              task['user_name'] ?? userName,
+              task['user_role'] ?? '-'
+            ]
+        ]),
+      if (data.prospects.isNotEmpty)
+        ReportSheet('Prospects', [
+          'Prospect Name',
+          'Phone',
+          'Company',
+          'Source',
+          'Converted',
+          'Created At'
+        ], [
+          for (final p in data.prospects)
+            [
+              p['name'] ?? '-',
+              p['phone']?.toString() ?? '-',
+              p['company'] ?? '-',
+              p['source'] ?? 'Manual',
+              p['converted_to_lead_id'] != null ? 'Yes' : 'No',
+              date(p['created_at'])
+            ]
+        ]),
+      if (data.leads.isNotEmpty)
+        ReportSheet('Leads', [
+          'Lead / Prospect',
+          'Product Name',
+          'Estimated Value',
+          'Status',
+          'Created At'
+        ], [
+          for (final l in data.leads)
+            [
+              l['prospect_name'] ?? '-',
+              l['product_name'] ?? '-',
+              num.tryParse((l['estimated_value'] ?? 0)
+                      .toString()
+                      .replaceAll(',', '')) ??
+                  l['estimated_value'],
+              l['status'] ?? 'New',
+              date(l['created_at'])
+            ]
+        ], moneyColumns: {
+          2
+        }),
+    ]);
 
-    // Daily Tasks Sheet
-    if (data.dailyTasks.isNotEmpty) {
-      final dtSheet = excel['Daily Tasks'];
-      final dtHeaders = ['Sr. No.', 'Customer / Prospect', 'Task Description', 'Completed At', 'Staff Member', 'Role'];
-      for (int i = 0; i < dtHeaders.length; i++) {
-        final cell = dtSheet.cell(CellIndex.indexByColumnRow(columnIndex: i, rowIndex: 0));
-        cell.value = TextCellValue(dtHeaders[i]);
-        cell.cellStyle = CellStyle(bold: true, backgroundColorHex: ExcelColor.fromHexString('#1E3A5F'), fontColorHex: ExcelColor.fromHexString('#FFFFFF'));
-      }
-      for (int r = 0; r < data.dailyTasks.length; r++) {
-        final dt = data.dailyTasks[r];
-        final completedAt = dt['completed_at'] != null
-            ? (DateTime.tryParse(dt['completed_at'].toString())?.toLocal())
-            : null;
-        final timeStr = completedAt != null ? _dateFormat.format(completedAt) : '-';
-        final rowData = [
-          (r + 1).toString(),
-          dt['customer_name']?.toString() ?? '-',
-          dt['task_description']?.toString() ?? '-',
-          timeStr,
-          dt['user_name']?.toString() ?? userName,
-          dt['user_role']?.toString() ?? '-',
-        ];
-        for (int c = 0; c < rowData.length; c++) {
-          dtSheet.cell(CellIndex.indexByColumnRow(columnIndex: c, rowIndex: r + 1)).value = TextCellValue(rowData[c]);
-        }
-      }
-    }
-
-    // Prospects Sheet
-    if (data.prospects.isNotEmpty) {
-      final pSheet = excel['Prospects'];
-      final pHeaders = ['Prospect Name', 'Phone', 'Company', 'Source', 'Converted', 'Created At'];
-      for (int i = 0; i < pHeaders.length; i++) {
-        final cell = pSheet.cell(CellIndex.indexByColumnRow(columnIndex: i, rowIndex: 0));
-        cell.value = TextCellValue(pHeaders[i]);
-        cell.cellStyle = CellStyle(bold: true, backgroundColorHex: ExcelColor.fromHexString('#1E3A5F'), fontColorHex: ExcelColor.fromHexString('#FFFFFF'));
-      }
-      for (int r = 0; r < data.prospects.length; r++) {
-        final pr = data.prospects[r];
-        final rowData = [
-          pr['name']?.toString() ?? '-',
-          pr['phone']?.toString() ?? '-',
-          pr['company']?.toString() ?? '-',
-          pr['source']?.toString() ?? 'Manual',
-          pr['converted_to_lead_id'] != null ? 'Yes' : 'No',
-          pr['created_at'] != null ? _dateFormat.format(DateTime.tryParse(pr['created_at']) ?? DateTime.now()) : '-',
-        ];
-        for (int c = 0; c < rowData.length; c++) {
-          pSheet.cell(CellIndex.indexByColumnRow(columnIndex: c, rowIndex: r + 1)).value = TextCellValue(rowData[c]);
-        }
-      }
-    }
-
-    // Leads Sheet
-    if (data.leads.isNotEmpty) {
-      final lSheet = excel['Leads'];
-      final lHeaders = ['Lead / Prospect', 'Product Name', 'Estimated Value', 'Status', 'Created At'];
-      for (int i = 0; i < lHeaders.length; i++) {
-        final cell = lSheet.cell(CellIndex.indexByColumnRow(columnIndex: i, rowIndex: 0));
-        cell.value = TextCellValue(lHeaders[i]);
-        cell.cellStyle = CellStyle(bold: true, backgroundColorHex: ExcelColor.fromHexString('#1E3A5F'), fontColorHex: ExcelColor.fromHexString('#FFFFFF'));
-      }
-      for (int r = 0; r < data.leads.length; r++) {
-        final l = data.leads[r];
-        final rowData = [
-          l['prospect_name']?.toString() ?? '-',
-          l['product_name']?.toString() ?? '-',
-          'â‚¹${l['estimated_value'] ?? 0}',
-          l['status']?.toString() ?? 'New',
-          l['created_at'] != null ? _dateFormat.format(DateTime.tryParse(l['created_at']) ?? DateTime.now()) : '-',
-        ];
-        for (int c = 0; c < rowData.length; c++) {
-          lSheet.cell(CellIndex.indexByColumnRow(columnIndex: c, rowIndex: r + 1)).value = TextCellValue(rowData[c]);
-        }
-      }
-    }
-
-    final fileBytes = excel.save();
-    if (fileBytes == null) throw Exception('Failed to generate Excel file');
-
-    final fileName = 'Activity_Report_${userName.replaceAll(" ", "_")}_${DateFormat('yyyyMMdd').format(DateTime.now())}.xlsx';
+    final fileName =
+        'Activity_Report_${userName.replaceAll(" ", "_")}_${DateFormat('yyyyMMdd').format(DateTime.now())}.xlsx';
 
     if (context.mounted) {
       ExportPreviewDialog.show(
         context,
-        title: 'Export Preview â€” Activity Report ($userName)',
+        title: 'Export Preview — Activity Report ($userName)',
         fileName: fileName,
         headers: headers,
-        rows: summaryRows,
+        rows: report.preview,
         fileBytes: fileBytes,
       );
     }
   }
 
-  static Future<void> exportAmcContracts(BuildContext context, List<AmcContract> contracts) async {
-    final excel = Excel.createExcel();
-    final sheet = excel['AMC Contracts'];
-
+  static Future<void> exportAmcContracts(
+      BuildContext context, List<AmcContract> contracts) async {
     final headers = [
       'AMC Number',
       'Customer',
@@ -649,78 +518,55 @@ class ExcelService {
       'Created By',
     ];
 
-    for (int i = 0; i < headers.length; i++) {
-      final cell = sheet.cell(CellIndex.indexByColumnRow(columnIndex: i, rowIndex: 0));
-      cell.value = TextCellValue(headers[i]);
-      cell.cellStyle = CellStyle(
-        bold: true,
-        backgroundColorHex: ExcelColor.fromHexString('#1E3A5F'),
-        fontColorHex: ExcelColor.fromHexString('#FFFFFF'),
-      );
-    }
-
-    final dateFormat = DateFormat('dd/MM/yyyy');
-    final List<List<String>> previewRows = [];
+    final rows = <List<Object?>>[];
 
     for (int rowIdx = 0; rowIdx < contracts.length; rowIdx++) {
       final c = contracts[rowIdx];
-      final row = rowIdx + 1;
 
-      final completedVisits = (c.serviceVisits ?? []).where((v) => v.status.name == 'completed').length;
+      final completedVisits = (c.serviceVisits ?? [])
+          .where((v) => v.status.name == 'completed')
+          .length;
 
       final data = [
         c.amcNumber,
         c.customer?.companyName ?? '',
         c.product?.name ?? '',
         c.status.displayName,
-        c.startDate != null ? dateFormat.format(c.startDate!) : '',
-        c.endDate != null ? dateFormat.format(c.endDate!) : '',
-        c.contractAmount != null ? _currencyFormat.format(c.contractAmount) : '0.00',
-        completedVisits.toString(),
-        (c.numberOfVisitsIncluded ?? 0).toString(),
+        c.startDate,
+        c.endDate,
+        c.contractAmount ?? 0.0,
+        completedVisits,
+        c.numberOfVisitsIncluded ?? 0,
         c.createdByProfile?.fullName ?? '',
       ];
 
-      previewRows.add(data);
-
-      for (int colIdx = 0; colIdx < data.length; colIdx++) {
-        final cell = sheet.cell(
-          CellIndex.indexByColumnRow(columnIndex: colIdx, rowIndex: row),
-        );
-        cell.value = TextCellValue(data[colIdx]);
-        if (row.isEven) {
-          cell.cellStyle =
-              CellStyle(backgroundColorHex: ExcelColor.fromHexString('#F8FAFC'));
-        }
-      }
+      rows.add(data);
     }
 
-    final fileBytes = excel.save();
-    if (fileBytes == null) throw Exception('Failed to generate Excel file');
+    final report = ReportSheet('AMC Contracts', headers, rows,
+        moneyColumns: {6}, dateColumns: {4, 5});
+    final fileBytes = report.encode();
 
-    final fileName = 'IZYHEAT_AMC_Contracts_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.xlsx';
+    final fileName =
+        'IZYHEAT_AMC_Contracts_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.xlsx';
 
     if (context.mounted) {
       ExportPreviewDialog.show(
         context,
-        title: 'Export Preview â€” AMC Contracts',
+        title: 'Export Preview — AMC Contracts',
         fileName: fileName,
         headers: headers,
-        rows: previewRows,
+        rows: report.preview,
         fileBytes: fileBytes,
       );
     }
   }
 
   static Future<void> exportInventoryItems(
-    BuildContext context, 
+    BuildContext context,
     List<InventoryItem> items, {
     List<Product>? products,
   }) async {
-    final excel = Excel.createExcel();
-    final sheet = excel['Inventory_Items'];
-    excel.setDefaultSheet('Inventory_Items');
-
     // Build map from item name (lowercase) to sell product name
     final itemToProductName = <String, String>{};
     if (products != null) {
@@ -744,70 +590,44 @@ class ExcelService {
       'Item ID',
     ];
 
-    for (int i = 0; i < headers.length; i++) {
-      final cell = sheet.cell(CellIndex.indexByColumnRow(columnIndex: i, rowIndex: 0));
-      cell.value = TextCellValue(headers[i]);
-      cell.cellStyle = CellStyle(
-        bold: true,
-        backgroundColorHex: ExcelColor.fromHexString('#1E3A5F'),
-        fontColorHex: ExcelColor.fromHexString('#FFFFFF'),
-      );
-    }
-
-    final List<List<String>> previewRows = [];
+    final rows = <List<Object?>>[];
 
     for (int rowIdx = 0; rowIdx < items.length; rowIdx++) {
       final item = items[rowIdx];
-      final row = rowIdx + 1;
-      final underProduct = itemToProductName[item.itemName.trim().toLowerCase()] ?? '';
-      final gstStr = '${item.gstRate.toStringAsFixed(item.gstRate.truncateToDouble() == item.gstRate ? 0 : 2)}%';
+
+      final underProduct =
+          itemToProductName[item.itemName.trim().toLowerCase()] ?? '';
 
       final data = [
-        (rowIdx + 1).toString(),
+        rowIdx + 1,
         item.itemName,
-        underProduct.isNotEmpty ? underProduct : '-',
-        item.hsnSac != null && item.hsnSac!.isNotEmpty ? item.hsnSac! : '-',
+        underProduct,
+        item.hsnSac ?? '',
         item.uom != null && item.uom!.isNotEmpty ? item.uom! : 'NOS',
-        '₹${_currencyFormat.format(item.price)}',
-        gstStr,
-        '${item.warrantyMonths}m',
-        _dateFormat.format(item.createdAt.toLocal()),
+        item.price,
+        item.gstRate,
+        item.warrantyMonths,
+        item.createdAt.toLocal(),
         item.id,
       ];
 
-      previewRows.add(data);
-
-      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: row)).value = IntCellValue(rowIdx + 1);
-      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: row)).value = TextCellValue(item.itemName);
-      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: row)).value = TextCellValue(underProduct);
-      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: row)).value = TextCellValue(item.hsnSac ?? '');
-      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 4, rowIndex: row)).value = TextCellValue(item.uom ?? 'NOS');
-      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 5, rowIndex: row)).value = DoubleCellValue(item.price);
-      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 6, rowIndex: row)).value = DoubleCellValue(item.gstRate);
-      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 7, rowIndex: row)).value = IntCellValue(item.warrantyMonths);
-      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 8, rowIndex: row)).value = TextCellValue(_dateFormat.format(item.createdAt.toLocal()));
-      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 9, rowIndex: row)).value = TextCellValue(item.id);
-
-      if (row.isEven) {
-        for (int c = 0; c < headers.length; c++) {
-          sheet.cell(CellIndex.indexByColumnRow(columnIndex: c, rowIndex: row)).cellStyle =
-              CellStyle(backgroundColorHex: ExcelColor.fromHexString('#F8FAFC'));
-        }
-      }
+      rows.add(data);
     }
 
-    final fileBytes = excel.save();
-    if (fileBytes == null) throw Exception('Failed to generate Excel file');
+    final report =
+        ReportSheet('Inventory_Items', headers, rows, moneyColumns: {5});
+    final fileBytes = report.encode();
 
-    final fileName = 'Inventory_Items_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.xlsx';
+    final fileName =
+        'Inventory_Items_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.xlsx';
 
     if (context.mounted) {
       ExportPreviewDialog.show(
         context,
-        title: 'Export Preview â€” Inventory Items (${items.length})',
+        title: 'Export Preview — Inventory Items (${items.length})',
         fileName: fileName,
         headers: headers,
-        rows: previewRows,
+        rows: report.preview,
         fileBytes: fileBytes,
       );
     }
@@ -817,10 +637,6 @@ class ExcelService {
     BuildContext context, {
     List<Product>? products,
   }) async {
-    final excel = Excel.createExcel();
-    final sheet = excel['Inventory_Items'];
-    excel.setDefaultSheet('Inventory_Items');
-
     final headers = [
       'Item Name',
       'Under Product Category',
@@ -831,17 +647,9 @@ class ExcelService {
       'Warranty (Months)',
     ];
 
-    for (int i = 0; i < headers.length; i++) {
-      final cell = sheet.cell(CellIndex.indexByColumnRow(columnIndex: i, rowIndex: 0));
-      cell.value = TextCellValue(headers[i]);
-      cell.cellStyle = CellStyle(
-        bold: true,
-        backgroundColorHex: ExcelColor.fromHexString('#1E3A5F'),
-        fontColorHex: ExcelColor.fromHexString('#FFFFFF'),
-      );
-    }
-
-    final sampleProductName = (products != null && products.isNotEmpty) ? products.first.name : 'Heat Pump';
+    final sampleProductName = (products != null && products.isNotEmpty)
+        ? products.first.name
+        : 'Heat Pump';
 
     final sampleRows = [
       [
@@ -849,43 +657,33 @@ class ExcelService {
         sampleProductName,
         '84186990',
         'NOS',
-        '85000',
-        '18',
-        '24',
+        85000,
+        18,
+        24,
       ],
       [
         'GI Pressurized Tank 300Ltr',
         sampleProductName,
         '73090090',
         'NOS',
-        '35000',
-        '18',
-        '12',
+        35000,
+        18,
+        12,
       ],
       [
         'Circulation Pump 0.5 HP',
         sampleProductName,
         '84137010',
         'NOS',
-        '8500',
-        '18',
-        '12',
+        8500,
+        18,
+        12,
       ],
     ];
 
-    for (int r = 0; r < sampleRows.length; r++) {
-      final row = r + 1;
-      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: row)).value = TextCellValue(sampleRows[r][0]);
-      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: row)).value = TextCellValue(sampleRows[r][1]);
-      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: row)).value = TextCellValue(sampleRows[r][2]);
-      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: row)).value = TextCellValue(sampleRows[r][3]);
-      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 4, rowIndex: row)).value = DoubleCellValue(double.tryParse(sampleRows[r][4]) ?? 0);
-      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 5, rowIndex: row)).value = DoubleCellValue(double.tryParse(sampleRows[r][5]) ?? 18);
-      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 6, rowIndex: row)).value = IntCellValue(int.tryParse(sampleRows[r][6]) ?? 12);
-    }
-
-    final fileBytes = excel.save();
-    if (fileBytes == null) throw Exception('Failed to generate template file');
+    final report =
+        ReportSheet('Inventory_Items', headers, sampleRows, moneyColumns: {4});
+    final fileBytes = report.encode();
 
     const fileName = 'Inventory_Import_Template.xlsx';
 
@@ -895,17 +693,14 @@ class ExcelService {
         title: 'Download Inventory Import Template',
         fileName: fileName,
         headers: headers,
-        rows: sampleRows,
+        rows: report.preview,
         fileBytes: fileBytes,
       );
     }
   }
 
-  static Future<void> exportProducts(BuildContext context, List<Product> products) async {
-    final excel = Excel.createExcel();
-    final sheet = excel['Products'];
-    excel.setDefaultSheet('Products');
-
+  static Future<void> exportProducts(
+      BuildContext context, List<Product> products) async {
     final headers = [
       '#',
       'Product Name',
@@ -916,54 +711,29 @@ class ExcelService {
       'Product ID',
     ];
 
-    for (int i = 0; i < headers.length; i++) {
-      final cell = sheet.cell(CellIndex.indexByColumnRow(columnIndex: i, rowIndex: 0));
-      cell.value = TextCellValue(headers[i]);
-      cell.cellStyle = CellStyle(
-        bold: true,
-        backgroundColorHex: ExcelColor.fromHexString('#1E3A5F'),
-        fontColorHex: ExcelColor.fromHexString('#FFFFFF'),
-      );
-    }
-
-    final List<List<String>> previewRows = [];
+    final rows = <List<Object?>>[];
 
     for (int rowIdx = 0; rowIdx < products.length; rowIdx++) {
       final p = products[rowIdx];
-      final row = rowIdx + 1;
 
       final data = [
-        (rowIdx + 1).toString(),
+        rowIdx + 1,
         p.name,
-        p.category ?? '-',
-        p.baseSpecs.capacities.isNotEmpty ? p.baseSpecs.capacities.join(', ') : '-',
+        p.category ?? '',
+        p.baseSpecs.capacities.join(', '),
         p.isActive ? 'Active' : 'Inactive',
-        _dateFormat.format(p.createdAt.toLocal()),
+        p.createdAt.toLocal(),
         p.id,
       ];
 
-      previewRows.add(data);
-
-      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: row)).value = IntCellValue(rowIdx + 1);
-      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 1, rowIndex: row)).value = TextCellValue(p.name);
-      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 2, rowIndex: row)).value = TextCellValue(p.category ?? '');
-      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: row)).value = TextCellValue(p.baseSpecs.capacities.join(', '));
-      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 4, rowIndex: row)).value = TextCellValue(p.isActive ? 'Active' : 'Inactive');
-      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 5, rowIndex: row)).value = TextCellValue(_dateFormat.format(p.createdAt.toLocal()));
-      sheet.cell(CellIndex.indexByColumnRow(columnIndex: 6, rowIndex: row)).value = TextCellValue(p.id);
-
-      if (row.isEven) {
-        for (int c = 0; c < headers.length; c++) {
-          sheet.cell(CellIndex.indexByColumnRow(columnIndex: c, rowIndex: row)).cellStyle =
-              CellStyle(backgroundColorHex: ExcelColor.fromHexString('#F8FAFC'));
-        }
-      }
+      rows.add(data);
     }
 
-    final fileBytes = excel.save();
-    if (fileBytes == null) throw Exception('Failed to generate Excel file');
+    final report = ReportSheet('Products', headers, rows);
+    final fileBytes = report.encode();
 
-    final fileName = 'Product_Catalog_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.xlsx';
+    final fileName =
+        'Product_Catalog_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.xlsx';
 
     if (context.mounted) {
       ExportPreviewDialog.show(
@@ -971,16 +741,14 @@ class ExcelService {
         title: 'Export Preview — Products (${products.length})',
         fileName: fileName,
         headers: headers,
-        rows: previewRows,
+        rows: report.preview,
         fileBytes: fileBytes,
       );
     }
   }
 
-  static Future<void> exportOldCustomers(BuildContext context, List<Customer> oldCustomers) async {
-    final excel = Excel.createExcel();
-    final sheet = excel['Old Customers'];
-
+  static Future<void> exportOldCustomers(
+      BuildContext context, List<Customer> oldCustomers) async {
     final headers = [
       'Customer / Company Name',
       'Contact Person',
@@ -996,41 +764,33 @@ class ExcelService {
       'Created Date',
     ];
 
-    for (int i = 0; i < headers.length; i++) {
-      final cell = sheet.cell(CellIndex.indexByColumnRow(columnIndex: i, rowIndex: 0));
-      cell.value = TextCellValue(headers[i]);
-      cell.cellStyle = CellStyle(
-        bold: true,
-        backgroundColorHex: ExcelColor.fromHexString('#6D28D9'),
-        fontColorHex: ExcelColor.fromHexString('#FFFFFF'),
-      );
-    }
+    final rows = <List<Object?>>[];
 
-    final List<List<String>> previewRows = [];
-
-    int currentRow = 1;
     for (final c in oldCustomers) {
       final notes = c.notes ?? '';
       List<Map<String, dynamic>> products = [];
       String cleanNotes = notes;
-      String customerSinceStr = '';
+      Object customerSinceStr = '';
 
       if (notes.contains('[OLD_CUSTOMER_DATA:')) {
-        final sIdx = notes.indexOf('[OLD_CUSTOMER_DATA:') + '[OLD_CUSTOMER_DATA:'.length;
+        final sIdx =
+            notes.indexOf('[OLD_CUSTOMER_DATA:') + '[OLD_CUSTOMER_DATA:'.length;
         final eIdx = notes.lastIndexOf(']');
         if (eIdx > sIdx) {
           final jsonStr = notes.substring(sIdx, eIdx).trim();
           try {
             final decoded = jsonDecode(jsonStr) as Map<String, dynamic>;
-            products = List<Map<String, dynamic>>.from(decoded['products'] as List? ?? []);
+            products = List<Map<String, dynamic>>.from(
+                decoded['products'] as List? ?? []);
             if (decoded['customer_since'] != null) {
               final rawSince = decoded['customer_since'].toString();
               final dt = DateTime.tryParse(rawSince);
-              customerSinceStr = dt != null ? DateFormat('dd MMM yyyy').format(dt) : rawSince;
+              customerSinceStr = dt ?? rawSince;
             }
           } catch (_) {}
         }
-        cleanNotes = notes.substring(0, notes.indexOf('[OLD_CUSTOMER_DATA:')).trim();
+        cleanNotes =
+            notes.substring(0, notes.indexOf('[OLD_CUSTOMER_DATA:')).trim();
       }
 
       if (products.isEmpty) {
@@ -1046,14 +806,9 @@ class ExcelService {
           '',
           customerSinceStr,
           cleanNotes,
-          _dateFormat.format(c.createdAt),
+          c.createdAt,
         ];
-        previewRows.add(rowData);
-        for (int col = 0; col < rowData.length; col++) {
-          final cell = sheet.cell(CellIndex.indexByColumnRow(columnIndex: col, rowIndex: currentRow));
-          cell.value = TextCellValue(rowData[col]);
-        }
-        currentRow++;
+        rows.add(rowData);
       } else {
         for (final p in products) {
           final pName = p['name']?.toString() ?? '';
@@ -1067,10 +822,10 @@ class ExcelService {
           }).join(', ');
 
           final rawPDate = p['purchase_date']?.toString() ?? '';
-          String pPurchaseDate = '';
+          Object pPurchaseDate = '';
           if (rawPDate.isNotEmpty) {
             final dt = DateTime.tryParse(rawPDate);
-            pPurchaseDate = dt != null ? DateFormat('dd MMM yyyy').format(dt) : rawPDate;
+            pPurchaseDate = dt ?? rawPDate;
           }
 
           final rowData = [
@@ -1085,22 +840,19 @@ class ExcelService {
             pPurchaseDate,
             customerSinceStr,
             cleanNotes,
-            _dateFormat.format(c.createdAt),
+            c.createdAt,
           ];
-          previewRows.add(rowData);
-          for (int col = 0; col < rowData.length; col++) {
-            final cell = sheet.cell(CellIndex.indexByColumnRow(columnIndex: col, rowIndex: currentRow));
-            cell.value = TextCellValue(rowData[col]);
-          }
-          currentRow++;
+          rows.add(rowData);
         }
       }
     }
 
-    final fileBytes = excel.save();
-    if (fileBytes == null) throw Exception('Failed to generate Excel file');
+    final report =
+        ReportSheet('Old Customers', headers, rows, dateColumns: {8, 9});
+    final fileBytes = report.encode();
 
-    final fileName = 'Old_Customers_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.xlsx';
+    final fileName =
+        'Old_Customers_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.xlsx';
 
     if (context.mounted) {
       ExportPreviewDialog.show(
@@ -1108,16 +860,13 @@ class ExcelService {
         title: 'Export Preview — Old Customers (${oldCustomers.length})',
         fileName: fileName,
         headers: headers,
-        rows: previewRows,
+        rows: report.preview,
         fileBytes: fileBytes,
       );
     }
   }
 
   static Future<void> downloadOldCustomerTemplate(BuildContext context) async {
-    final excel = Excel.createExcel();
-    final sheet = excel['Old Customers Template'];
-
     final headers = [
       'Customer Name',
       'Contact Person',
@@ -1132,16 +881,6 @@ class ExcelService {
       'Notes',
     ];
 
-    for (int i = 0; i < headers.length; i++) {
-      final cell = sheet.cell(CellIndex.indexByColumnRow(columnIndex: i, rowIndex: 0));
-      cell.value = TextCellValue(headers[i]);
-      cell.cellStyle = CellStyle(
-        bold: true,
-        backgroundColorHex: ExcelColor.fromHexString('#6D28D9'),
-        fontColorHex: ExcelColor.fromHexString('#FFFFFF'),
-      );
-    }
-
     final sampleRows = [
       [
         'Sharma Residency',
@@ -1152,8 +891,8 @@ class ExcelService {
         '27AAPCS1234F1Z5',
         'Heat Pump 300L',
         'Compressor, Fan Motor, Tank, Thermostat, Sensor',
-        '2023-04-15',
-        '2023-01-10',
+        DateTime(2023, 4, 15),
+        DateTime(2023, 1, 10),
         'Installed in 2023',
       ],
       [
@@ -1165,21 +904,15 @@ class ExcelService {
         '27AABCT9876C1Z3',
         'Commercial Solar Water Heater 500LPD',
         'Solar Collector Tubes, Tank, Stand, Backup Heater',
-        '2022-11-20',
-        '2022-09-01',
+        DateTime(2022, 11, 20),
+        DateTime(2022, 9, 1),
         'Installed in 2022',
       ],
     ];
 
-    for (int r = 0; r < sampleRows.length; r++) {
-      for (int c = 0; c < sampleRows[r].length; c++) {
-        final cell = sheet.cell(CellIndex.indexByColumnRow(columnIndex: c, rowIndex: r + 1));
-        cell.value = TextCellValue(sampleRows[r][c]);
-      }
-    }
-
-    final fileBytes = excel.save();
-    if (fileBytes == null) throw Exception('Failed to generate template');
+    final report = ReportSheet('Old Customers Template', headers, sampleRows,
+        dateColumns: {8, 9});
+    final fileBytes = report.encode();
 
     if (context.mounted) {
       ExportPreviewDialog.show(
@@ -1187,7 +920,7 @@ class ExcelService {
         title: 'Sample Excel Template — Old Customers',
         fileName: 'Old_Customers_Template.xlsx',
         headers: headers,
-        rows: sampleRows,
+        rows: report.preview,
         fileBytes: fileBytes,
       );
     }
@@ -1219,15 +952,19 @@ class ExcelService {
           isHeader = false;
           for (int i = 0; i < row.length; i++) {
             final val = row[i]?.value?.toString().toLowerCase().trim() ?? '';
-            if (val.contains('purchase') && (val.contains('date') || val.contains('dt'))) {
+            if (val.contains('purchase') &&
+                (val.contains('date') || val.contains('dt'))) {
               purchaseDateCol = i;
-            } else if (val.contains('since') || (val.contains('customer') && val.contains('date'))) {
+            } else if (val.contains('since') ||
+                (val.contains('customer') && val.contains('date'))) {
               sinceDateCol = i;
             } else if (val.contains('customer') || val.contains('company')) {
               nameCol = i;
             } else if (val.contains('contact') || val.contains('person')) {
               contactCol = i;
-            } else if (val.contains('phone') || val.contains('mobile') || val.contains('contact no')) {
+            } else if (val.contains('phone') ||
+                val.contains('mobile') ||
+                val.contains('contact no')) {
               phoneCol = i;
             } else if (val.contains('email') || val.contains('mail')) {
               emailCol = i;
@@ -1302,7 +1039,9 @@ class ExcelService {
             .toList();
 
         results.add({
-          'customer_name': custName.isNotEmpty ? custName : (contact.isNotEmpty ? contact : 'Customer $phone'),
+          'customer_name': custName.isNotEmpty
+              ? custName
+              : (contact.isNotEmpty ? contact : 'Customer $phone'),
           'contact_person': contact,
           'phone': phone,
           'email': email,
@@ -1319,4 +1058,3 @@ class ExcelService {
     return results;
   }
 }
-

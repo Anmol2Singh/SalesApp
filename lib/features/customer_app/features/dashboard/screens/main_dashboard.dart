@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:salesapp/core/widgets/data_refresh_button.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -88,9 +89,11 @@ class MainDashboard extends ConsumerWidget {
     final productsAsync = ref.watch(productsProvider);
     final advProductsAsync = ref.watch(advertisementProductsProvider);
     final profileAsync = ref.watch(userProfileProvider);
-    final requestsAsync = ref.watch(serviceRequestsProvider);
-    final invoicesAsync = ref.watch(invoicesProvider);
-    final currentFilter = ref.watch(customerDashboardTimeFilterProvider);
+    // Preload the notification sheet for this customer.
+    ref.watch(serviceRequestsProvider);
+    ref.watch(invoicesProvider);
+    final uid = ref.watch(authStateProvider).valueOrNull;
+    final productCache = SupabaseCustomerRepository.cachedProductsFor(uid);
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final scaffoldBg = isDark ? AppColors.bgPrimary : AppColors.bgPrimaryLight;
@@ -99,16 +102,10 @@ class MainDashboard extends ConsumerWidget {
         isDark ? AppColors.textSecondary : AppColors.textSecondaryLight;
 
     final profile = profileAsync.valueOrNull;
-    final rawName = profile?['name']?.toString().trim() ?? '';
+    final rawName = (profile?['displayName'] ?? profile?['name'])?.toString().trim() ?? '';
     final displayName = rawName.isNotEmpty ? rawName : 'Customer';
     final avatarInitial =
         displayName.isNotEmpty ? displayName[0].toUpperCase() : 'C';
-
-    final activeSystemsCount = productsAsync.value?.length ?? 0;
-    final activeAmcCount =
-        productsAsync.value?.where((p) => p.amcStatus == 'active').length ?? 0;
-    final complaintsCount = requestsAsync.value?.length ?? 0;
-    final invoicesCount = invoicesAsync.value?.length ?? 0;
 
     return Scaffold(
       backgroundColor: scaffoldBg,
@@ -270,15 +267,20 @@ class MainDashboard extends ConsumerWidget {
               ),
               Padding(
                 padding: const EdgeInsets.only(top: 14),
-                child: IconButton(
+                child: DataRefreshButton(
                   icon:
                       const Icon(Icons.refresh, color: Colors.white, size: 22),
                   tooltip: 'Refresh Data',
-                  onPressed: () {
-                    ref.invalidate(productsProvider);
-                    ref.invalidate(userProfileProvider);
-                    ref.invalidate(serviceRequestsProvider);
-                    ref.invalidate(invoicesProvider);
+                  onPressed: () async {
+                    ref.invalidate(productDetailProvider);
+                    await Future.wait<void>([
+                      ref.refresh(productsProvider.future),
+                      ref.refresh(advertisementProductsProvider.future),
+                      ref.refresh(activityLogsProvider.future),
+                      ref.refresh(userProfileProvider.future),
+                      ref.refresh(serviceRequestsProvider.future),
+                      ref.refresh(invoicesProvider.future),
+                    ]);
                   },
                 ),
               ),
@@ -334,7 +336,7 @@ class MainDashboard extends ConsumerWidget {
                             : const SizedBox.shrink(),
                         orElse: () {
                           final cached =
-                              SupabaseCustomerRepository.cachedProducts;
+                              productCache;
                           if (cached != null && cached.isNotEmpty) {
                             return Container(
                               padding: const EdgeInsets.symmetric(
@@ -358,10 +360,10 @@ class MainDashboard extends ConsumerWidget {
                       ),
                     ],
                   ),
-                  IconButton(
+                  DataRefreshButton(
                     icon: const Icon(Icons.refresh, size: 18),
                     tooltip: 'Refresh products',
-                    onPressed: () => ref.refresh(productsProvider),
+                    onPressed: () => ref.refresh(productsProvider.future),
                     color: subtitleColor,
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints(),
@@ -373,8 +375,7 @@ class MainDashboard extends ConsumerWidget {
                 data: (products) => _buildProductsList(
                     context, ref, products, textColor, subtitleColor, isDark),
                 loading: () {
-                  final cached = SupabaseCustomerRepository.cachedProducts ??
-                      productsAsync.valueOrNull;
+                  final cached = productCache;
                   if (cached != null && cached.isNotEmpty) {
                     return _buildProductsList(
                         context, ref, cached, textColor, subtitleColor, isDark);
@@ -388,7 +389,7 @@ class MainDashboard extends ConsumerWidget {
                   );
                 },
                 error: (e, _) {
-                  final cached = SupabaseCustomerRepository.cachedProducts;
+                  final cached = productCache;
                   if (cached != null && cached.isNotEmpty) {
                     return _buildProductsList(
                         context, ref, cached, textColor, subtitleColor, isDark);
@@ -533,10 +534,10 @@ class MainDashboard extends ConsumerWidget {
   void _showNotificationsSheet(BuildContext context, WidgetRef ref) {
     ref.read(notificationsViewedProvider.notifier).state = true;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final invoices = ref.read(invoicesProvider).value ?? [];
-    final requests = ref.read(serviceRequestsProvider).value ?? [];
-    final advProducts = ref.read(advertisementProductsProvider).value ?? [];
-    final products = ref.read(productsProvider).value ?? [];
+    final invoices = ref.read(invoicesProvider).valueOrNull ?? [];
+    final requests = ref.read(serviceRequestsProvider).valueOrNull ?? [];
+    final advProducts = ref.read(advertisementProductsProvider).valueOrNull ?? [];
+    final products = ref.read(productsProvider).valueOrNull ?? [];
 
     final List<Map<String, dynamic>> notifications = [];
 
@@ -863,7 +864,7 @@ class MainDashboard extends ConsumerWidget {
             ),
             const SizedBox(height: 12),
             OutlinedButton.icon(
-              onPressed: () => ref.refresh(productsProvider),
+              onPressed: () => refreshWithFeedback(context, () => ref.refresh(productsProvider.future)),
               icon: const Icon(Icons.refresh, size: 14),
               label: const Text('Check for Updates',
                   style: TextStyle(fontSize: 12)),

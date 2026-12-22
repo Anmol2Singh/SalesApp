@@ -74,6 +74,7 @@ class _BoomBarrierProposalBuilderScreenState
         dealItem = await repo.getDealQuotationById(widget.quotationId);
       }
 
+      if (!mounted) return;
       if (dealItem == null) {
         setState(() {
           _isLoading = false;
@@ -98,10 +99,12 @@ class _BoomBarrierProposalBuilderScreenState
 
       _recalculateTotals(save: false);
 
+      if (!mounted) return;
       setState(() {
         _isLoading = false;
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _isLoading = false;
         _errorMessage = 'Failed to load quotation: $e';
@@ -110,8 +113,10 @@ class _BoomBarrierProposalBuilderScreenState
   }
 
   bool _hasUnsavedChanges = false;
+  int _editVersion = 0;
 
   void _markChanged() {
+    _editVersion++;
     if (!_hasUnsavedChanges && mounted) {
       setState(() => _hasUnsavedChanges = true);
     }
@@ -122,11 +127,13 @@ class _BoomBarrierProposalBuilderScreenState
     _markChanged();
   }
 
-  Future<void> _saveDraft({bool showSnackbar = true}) async {
-    if (_draft == null) return;
+  Future<bool> _saveDraft({bool showSnackbar = true}) async {
+    if (_draft == null || _isSaving) return false;
+    final version = _editVersion;
     setState(() => _isSaving = true);
     try {
       await QgBoomBarrierDraftsService.saveDraft(_draft!);
+      if (!mounted || version != _editVersion) return false;
       _hasUnsavedChanges = false;
       if (showSnackbar && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -137,8 +144,9 @@ class _BoomBarrierProposalBuilderScreenState
           ),
         );
       }
+      return true;
     } catch (e) {
-      if (showSnackbar && mounted) {
+      if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Save error: $e'),
@@ -146,6 +154,7 @@ class _BoomBarrierProposalBuilderScreenState
           ),
         );
       }
+      return false;
     } finally {
       if (mounted) setState(() => _isSaving = false);
     }
@@ -162,7 +171,7 @@ class _BoomBarrierProposalBuilderScreenState
           children: [
             Icon(Icons.warning_amber_rounded, color: AppColors.warning),
             SizedBox(width: 8),
-            Text('Unsaved Changes'),
+            Expanded(child: Text('Unsaved Changes')),
           ],
         ),
         content: const Text(
@@ -188,23 +197,16 @@ class _BoomBarrierProposalBuilderScreenState
     );
 
     if (result == 'save') {
-      await _saveDraft(showSnackbar: false);
-      return true;
+      return _saveDraft(showSnackbar: false);
     } else if (result == 'discard') {
       return true;
     }
     return false;
   }
 
-  void _recalculateTotals({bool save = true}) {
+  void _recalculateTotals({bool save = true, bool lastChargeRemoved = false}) {
     if (_draft == null) return;
-    final calc = BoomBarrierMath.calculate(
-      items: _draft!.items,
-      gstPercent: _draft!.gstPercent,
-    );
-    _draft!.subtotal = calc.subtotal;
-    _draft!.gstAmount = calc.gstAmount;
-    _draft!.grandTotal = calc.grandTotal;
+    _draft!.recalculateTotals(lastChargeRemoved: lastChargeRemoved);
 
     if (save) {
       _scheduleAutoSave();
@@ -1659,16 +1661,20 @@ class _BoomBarrierProposalBuilderScreenState
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     const Icon(Icons.add_shopping_cart, color: Color(0xFF1E3A5F)),
                     const SizedBox(width: 8),
-                    Text(
-                      'Supplementary Terms & Charges (${draft.supplementaryItems.length})',
-                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                    Flexible(
+                      child: Text(
+                        'Supplementary Terms & Charges (${draft.supplementaryItems.length})',
+                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                      ),
                     ),
                   ],
                 ),
@@ -1685,7 +1691,6 @@ class _BoomBarrierProposalBuilderScreenState
                         'amount': 0.0,
                         'gst_percent': 18.0,
                       });
-                      draft.recalculateTotals();
                       _recalculateTotals();
                     });
                     _markChanged();
@@ -1719,15 +1724,14 @@ class _BoomBarrierProposalBuilderScreenState
     final item = draft.supplementaryItems[index];
     final rawType = (item['type'] ?? '').toString().trim().toLowerCase();
     final bool isIncluded = rawType == 'included';
-    final name = (item['name'] ?? item['term'] ?? item['item_name'] ?? '').toString();
-    final rate = (item['rate'] is num)
-        ? (item['rate'] as num).toDouble()
-        : (double.tryParse(item['rate']?.toString() ?? '') ?? 0.0);
-    final qty = (item['qty'] is num)
-        ? (item['qty'] as num).toInt()
-        : (int.tryParse(item['qty']?.toString() ?? '') ?? 1);
+    final name = (item['name'] ?? item['term'] ?? item['item_name'] ??
+        item['description'] ?? item['title'] ?? '').toString();
+    final charge = BoomBarrierMath.supplementaryCharge(item);
+    final qty = charge.qty;
+    final rate = charge.rate;
 
     return Container(
+      key: ObjectKey(item),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
         color: Colors.grey.shade50,
@@ -1760,8 +1764,7 @@ class _BoomBarrierProposalBuilderScreenState
                 onPressed: () {
                   setState(() {
                     draft.supplementaryItems.removeAt(index);
-                    draft.recalculateTotals();
-                    _recalculateTotals();
+                    _recalculateTotals(lastChargeRemoved: draft.supplementaryItems.isEmpty);
                   });
                   _markChanged();
                 },
@@ -1787,11 +1790,7 @@ class _BoomBarrierProposalBuilderScreenState
                     setState(() {
                       final chosen = set.first;
                       draft.supplementaryItems[index]['type'] = chosen;
-                      if (chosen == 'Included') {
-                        draft.supplementaryItems[index]['rate'] = 0.0;
-                        draft.supplementaryItems[index]['amount'] = 0.0;
-                      }
-                      draft.recalculateTotals();
+                      // Keep the rate if the user switches back to Extra.
                       _recalculateTotals();
                     });
                     _markChanged();
@@ -1815,9 +1814,7 @@ class _BoomBarrierProposalBuilderScreenState
                       final q = int.tryParse(val) ?? 1;
                       draft.supplementaryItems[index]['qty'] = q;
                       draft.supplementaryItems[index]['amount'] = q * rate;
-                      draft.recalculateTotals();
-                      _recalculateTotals();
-                      _markChanged();
+                      setState(() => _recalculateTotals());
                     },
                   ),
                 ),
@@ -1825,7 +1822,7 @@ class _BoomBarrierProposalBuilderScreenState
                 Expanded(
                   flex: 3,
                   child: TextFormField(
-                    initialValue: rate > 0 ? rate.toStringAsFixed(0) : '',
+                    initialValue: rate > 0 ? rate.toStringAsFixed(rate % 1 == 0 ? 0 : 2) : '',
                     keyboardType: TextInputType.number,
                     decoration: const InputDecoration(
                       labelText: 'Rate (₹)',
@@ -1838,9 +1835,7 @@ class _BoomBarrierProposalBuilderScreenState
                       final r = double.tryParse(val) ?? 0.0;
                       draft.supplementaryItems[index]['rate'] = r;
                       draft.supplementaryItems[index]['amount'] = qty * r;
-                      draft.recalculateTotals();
-                      _recalculateTotals();
-                      _markChanged();
+                      setState(() => _recalculateTotals());
                     },
                   ),
                 ),
@@ -1974,7 +1969,9 @@ class _BoomBarrierProposalBuilderScreenState
   }
 
   Widget _buildFinancialSummaryCard(BoomBarrierProposalDraft draft) {
-    final subtotalText = BoomBarrierMath.formatIndianCurrencyWithSymbol(draft.subtotal);
+    final subtotalText = BoomBarrierMath.formatIndianCurrencyWithSymbol(
+      draft.subtotal + draft.supplementarySubtotal,
+    );
     final gstText = BoomBarrierMath.formatIndianCurrencyWithSymbol(draft.gstAmount);
     final grandTotalText = BoomBarrierMath.formatIndianCurrencyWithSymbol(draft.grandTotal);
     final wordsText = BoomBarrierMath.numberToIndianWords(draft.grandTotal);
@@ -2000,7 +1997,7 @@ class _BoomBarrierProposalBuilderScreenState
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text('Subtotal (Option 1):', style: TextStyle(fontSize: 14)),
+                Text(draft.supplementarySubtotal == 0 ? 'Subtotal (Option 1):' : 'Taxable subtotal', style: const TextStyle(fontSize: 14)),
                 Text(
                   subtotalText,
                   style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),

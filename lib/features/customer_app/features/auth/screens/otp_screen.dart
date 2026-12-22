@@ -78,6 +78,7 @@ class _OTPScreenState extends ConsumerState<OTPScreen> {
   }
 
   Future<void> _verifyOtp(String code) async {
+    if (_isLoading) return;
     if (_remainingLockout > 0) {
       ToastService.show(
         context,
@@ -105,6 +106,7 @@ class _OTPScreenState extends ConsumerState<OTPScreen> {
         ToastService.show(context, 'Invalid OTP. Please check the code.', type: ToastType.error);
       }
     } catch (e) {
+      if (!mounted) return;
       setState(() => _hasError = true);
       _checkLockoutStatus();
       if (mounted) {
@@ -118,7 +120,7 @@ class _OTPScreenState extends ConsumerState<OTPScreen> {
   }
 
   Future<void> _resendOtp(OtpChannel channel) async {
-    if (_countdown > 0 || _remainingLockout > 0) return;
+    if (_isLoading || _countdown > 0 || _remainingLockout > 0) return;
     setState(() {
       _isLoading = true;
     });
@@ -131,6 +133,7 @@ class _OTPScreenState extends ConsumerState<OTPScreen> {
         _startTimer();
       }
     } catch (e) {
+      if (!mounted) return;
       _checkLockoutStatus();
       if (mounted) {
         ToastService.show(context, e.toString().replaceAll('Exception: ', ''), type: ToastType.error);

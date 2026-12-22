@@ -192,9 +192,27 @@ void main() {
       expect(payload.address, equals('Viman Nagar, Pune'));
       expect(payload.quotationNumber, equals('QT/26-27/005'));
       expect(payload.installationTicketNo, equals('INST-99'));
-      expect(payload.workType, equals('Boom Barrier Installation work'));
-      expect(payload.confirmations[0], equals('1. The installation of the Boom Barrier is permitted.'));
-      expect(payload.closingSentence, equals('Issued for operation of Boom Barrier.'));
+      expect(payload.companyName, 'INSIYA TRADING CORPORATION');
+      expect(payload.companyAddress, 'Office 807, Pune');
+      expect(payload.productName, 'IZ-2001 Gate');
+      expect(payload.equipmentLines.single.model, 'IZ-2001');
+      expect(payload.equipmentLines.single.quantity, 2);
+      expect(payload.workType, 'IZ-2001 Gate Installation work');
+      expect(payload.confirmations.single,
+          '1. The installation of the IZ-2001 Gate is permitted.');
+      expect(payload.closingSentence, 'Issued for operation of IZ-2001 Gate.');
+
+      // Deals without quoted items retain the generic product wording.
+      final fallback = QgNocExtractor.buildPayload(
+        deal: deal,
+        quotation: {'line_items': []},
+        profile: profile,
+        companyConfig: const {},
+      );
+      expect(fallback.workType, 'Boom Barrier Installation work');
+      expect(fallback.confirmations.single,
+          '1. The installation of the Boom Barrier is permitted.');
+      expect(fallback.closingSentence, 'Issued for operation of Boom Barrier.');
     });
 
     test('9. Inventory product filtering drops accessories, pumps, sensors, contactors', () {

@@ -1,4 +1,5 @@
 import '../../quotation_generator/services/qg_drafts_service.dart';
+import 'package:salesapp/core/widgets/data_refresh_button.dart';
 import '../../quotation_generator/services/qg_boom_barrier_drafts_service.dart';
 import '../../quotation/services/quotation_pdf_launcher.dart';
 import 'dart:typed_data';
@@ -97,54 +98,10 @@ class PipelineDetailScreen extends ConsumerWidget {
               onPressed: () =>
                   _confirmDeleteDeal(context, ref, pipelineAsync.valueOrNull),
             ),
-          IconButton(
+          DataRefreshButton(
             icon: const Icon(Icons.refresh),
             tooltip: 'Refresh Deal',
-            onPressed: () async {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Row(
-                    children: [
-                      SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2, color: Colors.white),
-                      ),
-                      SizedBox(width: 10),
-                      Text('Refreshing deal...'),
-                    ],
-                  ),
-                  duration: Duration(milliseconds: 600),
-                ),
-              );
-              try {
-                ref.invalidate(pipelineDetailProvider(pipelineId));
-                await ref.read(pipelineDetailProvider(pipelineId).future);
-                ref
-                    .read(pipelinesNotifierProvider.notifier)
-                    .load(refresh: true);
-                ref.invalidate(pendingQuotationsProvider);
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).hideCurrentSnackBar();
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('✓ Deal refreshed'),
-                      duration: Duration(seconds: 1),
-                      backgroundColor: AppColors.success,
-                    ),
-                  );
-                }
-              } catch (e) {
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                        content: Text('Refresh failed: $e'),
-                        backgroundColor: AppColors.error),
-                  );
-                }
-              }
-            },
+            onPressed: () => _reloadPage(ref, pipelineId),
           ),
         ],
       ),
@@ -540,12 +497,7 @@ class _PipelineDetailContentState
           // Mobile / narrow view: original single column stack
           return RefreshIndicator(
             color: AppColors.primary,
-            onRefresh: () async {
-              ref.invalidate(pipelineDetailProvider(pipeline.id));
-              await ref.read(pipelineDetailProvider(pipeline.id).future);
-              ref.read(pipelinesNotifierProvider.notifier).load(refresh: true);
-              ref.invalidate(pendingQuotationsProvider);
-            },
+            onRefresh: () => refreshWithFeedback(context, () => _reloadPage(ref, pipeline.id)),
             child: SingleChildScrollView(
               physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.all(16),
@@ -4090,4 +4042,13 @@ class _NocActionCardState extends ConsumerState<_NocActionCard> {
       }
     }
   }
+}
+
+Future<void> _reloadPage(WidgetRef ref, String pipelineId) async {
+  ref.invalidate(pendingQuotationsProvider);
+  await Future.wait<void>([
+    ref.refresh(pipelineDetailProvider(pipelineId).future),
+    ref.refresh(workProgressCompleteProvider(pipelineId).future),
+    reloadState(ref, pipelinesNotifierProvider, ref.read(pipelinesNotifierProvider.notifier).refresh()),
+  ]);
 }

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:salesapp/core/widgets/data_refresh_button.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -9,7 +10,7 @@ import '../../providers/pm_mode_provider.dart';
 import '../../providers/pm_company_provider.dart';
 import '../../providers/pm_providers.dart';
 import '../widgets/pm_header_bar.dart';
-import '../widgets/pm_stat_card.dart';
+import '../widgets/pm_kpi_summary.dart';
 import '../widgets/pm_directory_table.dart';
 import '../widgets/pm_button.dart';
 import '../widgets/pm_pdf_preview_modal.dart';
@@ -31,6 +32,30 @@ class PmDashboardScreen extends ConsumerStatefulWidget {
 class _PmDashboardScreenState extends ConsumerState<PmDashboardScreen> {
   String _searchQuery = '';
   bool _showCustomerPayments = false;
+  String _sortField = 'id_no';
+  bool _sortAscending = false;
+
+  int _compare(dynamic a, dynamic b) {
+    final int result = switch (_sortField) {
+      'site_name' => a.siteName.toLowerCase().compareTo(b.siteName.toLowerCase()),
+      'order_value' => a.orderValue.compareTo(b.orderValue),
+      'balance' => a.balance.compareTo(b.balance),
+      _ => a.idNo.compareTo(b.idNo),
+    };
+    return _sortAscending ? result : -result;
+  }
+
+  Future<void> _refresh() async {
+    final purchase = ref.read(pmRecordModeProvider).isPurchase;
+    await Future.wait<Object?>([
+      if (purchase) ref.refresh(pmPurchasesListProvider.future)
+      else ref.refresh(pmProjectsListProvider.future),
+      if (_showCustomerPayments)
+        purchase ? ref.refresh(pmVendorPaymentsListProvider.future)
+          : ref.refresh(pmCustomerPaymentsListProvider.future),
+    ]);
+  }
+
   final _currencyFormat = NumberFormat('#,##,##0', 'en_IN');
   final _dateFormat = DateFormat('dd MMM yyyy');
 
@@ -63,13 +88,7 @@ class _PmDashboardScreenState extends ConsumerState<PmDashboardScreen> {
                 searchQuery: _searchQuery,
                 onSearchChanged: (val) =>
                     setState(() => _searchQuery = val.trim()),
-                onRefresh: () {
-                  if (isPurchase) {
-                    ref.invalidate(pmPurchasesListProvider);
-                  } else {
-                    ref.invalidate(pmProjectsListProvider);
-                  }
-                },
+                onRefresh: _refresh,
               ),
 
               // Content Body
@@ -103,7 +122,7 @@ class _PmDashboardScreenState extends ConsumerState<PmDashboardScreen> {
                   ),
                   data: (records) {
                     final filtered = _searchQuery.isEmpty
-                        ? records
+                        ? List<dynamic>.of(records)
                         : records.where((dynamic r) {
                             final q = _searchQuery.toLowerCase();
                             final siteName =
@@ -123,117 +142,19 @@ class _PmDashboardScreenState extends ConsumerState<PmDashboardScreen> {
                                 idNo.contains(q);
                           }).toList();
 
-                    // Compute summary totals
-                    double totalOrder = 0;
-                    double totalPaid = 0;
-                    double totalBalance = 0;
-
-                    for (final dynamic r in records) {
-                      totalOrder += (r.orderValue as num).toDouble();
-                      totalPaid += (r.paymentReceived as num).toDouble();
-                      totalBalance += (r.balance as num).toDouble();
-                    }
+                    // The table, PDF and Excel preview use the exact same ordering.
+                    filtered.sort(_compare);
 
                     return RefreshIndicator(
-                      onRefresh: () async {
-                        if (isPurchase) {
-                          ref.invalidate(pmPurchasesListProvider);
-                        } else {
-                          ref.invalidate(pmProjectsListProvider);
-                        }
-                      },
+                      onRefresh: () => refreshWithFeedback(context, _refresh),
                       child: SingleChildScrollView(
+                        physics: const AlwaysScrollableScrollPhysics(),
                         padding: const EdgeInsets.all(16),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            // KPI Summary Cards
-                            LayoutBuilder(
-                              builder: (context, constraints) {
-                                final isWide = constraints.maxWidth > 900;
-                                final cards = [
-                                  PmStatCard(
-                                    title: isPurchase
-                                        ? 'Active Vendors'
-                                        : 'Active Projects',
-                                    value: records.length.toString(),
-                                    description: isPurchase
-                                        ? 'Total vendors managed'
-                                        : 'Total projects managed',
-                                    icon: const Icon(LucideIcons.briefcase),
-                                    iconBgColor: const Color(0xFFEFF6FF),
-                                    iconColor: const Color(0xFF2563EB),
-                                  ),
-                                  PmStatCard(
-                                    title: isPurchase
-                                        ? 'Quotation Value'
-                                        : 'Total Order Value',
-                                    value:
-                                        '₹${_currencyFormat.format(totalOrder)}',
-                                    description: 'Combined contract values',
-                                    icon: const Icon(LucideIcons.indianRupee),
-                                    iconBgColor: const Color(0xFFECFDF5),
-                                    iconColor: const Color(0xFF059669),
-                                  ),
-                                  PmStatCard(
-                                    title: isPurchase
-                                        ? 'Payment Paid'
-                                        : 'Payment Received',
-                                    value:
-                                        '₹${_currencyFormat.format(totalPaid)}',
-                                    description: isPurchase
-                                        ? 'Total payments made'
-                                        : 'Total funds collected',
-                                    icon: const Icon(LucideIcons.wallet),
-                                    iconBgColor: const Color(0xFFF5F3FF),
-                                    iconColor: const Color(0xFF7C3AED),
-                                  ),
-                                  PmStatCard(
-                                    title: 'Outstanding Balance',
-                                    value:
-                                        '₹${_currencyFormat.format(totalBalance)}',
-                                    description: isPurchase
-                                        ? 'Pending payment balance'
-                                        : 'Remaining to be collected',
-                                    icon: const Icon(LucideIcons.trendingDown),
-                                    iconBgColor: const Color(0xFFFFF1F2),
-                                    iconColor: const Color(0xFFE11D48),
-                                  ),
-                                ];
-
-                                if (isWide) {
-                                  return Row(
-                                    children: cards
-                                        .map((c) => Expanded(
-                                              child: Padding(
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                        horizontal: 6),
-                                                child: c,
-                                              ),
-                                            ))
-                                        .toList(),
-                                  );
-                                }
-
-                                // 2x2 Grid on phone or small devices (Request 4)
-                                final halfWidth =
-                                    (constraints.maxWidth - 10) / 2;
-                                return Wrap(
-                                  spacing: 10,
-                                  runSpacing: 10,
-                                  children: cards
-                                      .map((c) => SizedBox(
-                                            width: halfWidth,
-                                            child: c,
-                                          ))
-                                      .toList(),
-                                );
-                              },
-                            ),
-
-                            const SizedBox(height: 20),
-
+                            PmKpiSummary(records: records, isPurchase: isPurchase),
+                            const SizedBox(height: 12),
                             _buildViewModeToggle(isPurchase: isPurchase),
                             const SizedBox(height: 16),
 
@@ -705,14 +626,12 @@ class _PmDashboardScreenState extends ConsumerState<PmDashboardScreen> {
                                   );
                                 }
 
-                                return Row(
-                                  mainAxisAlignment:
-                                      MainAxisAlignment.spaceBetween,
-                                  crossAxisAlignment: CrossAxisAlignment.center,
-                                  children: [
-                                    titleColumn,
-                                    actionPills,
-                                  ],
+                                return Wrap(
+                                  alignment: WrapAlignment.spaceBetween,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  spacing: 12,
+                                  runSpacing: 10,
+                                  children: [titleColumn, actionPills],
                                 );
                               },
                             ),
@@ -721,7 +640,15 @@ class _PmDashboardScreenState extends ConsumerState<PmDashboardScreen> {
 
                             // Directory Table Widget
                             PmDirectoryTable(
+                              key: ValueKey((activeCompany.id, isPurchase)),
+                              companyName: activeCompany.name,
                               records: filtered,
+                              sortField: _sortField,
+                              sortAscending: _sortAscending,
+                              onSort: (field) => setState(() {
+                                _sortAscending = field != _sortField || !_sortAscending;
+                                _sortField = field;
+                              }),
                               isPurchase: isPurchase,
                               onBulkDelete: (ids) async {
                                 final confirmed = await showDialog<bool>(
@@ -894,10 +821,10 @@ class _PmDashboardScreenState extends ConsumerState<PmDashboardScreen> {
                       ),
                     ],
                   ),
-                  IconButton(
+                  DataRefreshButton(
                     tooltip: 'Refresh Payments',
                     icon: const Icon(LucideIcons.refreshCw, size: 16),
-                    onPressed: () => ref.invalidate(listProvider),
+                    onPressed: () => ref.refresh(listProvider.future),
                   ),
                 ],
               ),

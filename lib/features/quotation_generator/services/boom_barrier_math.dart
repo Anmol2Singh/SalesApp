@@ -29,6 +29,27 @@ class BoomBarrierCalculationResult {
 class BoomBarrierMath {
   static const double defaultGstPercent = 18.0;
 
+  /// Both key sets occur in CRM quotes and saved drafts. The stored amount
+  /// can include GST, so use the pre-tax quantity and rate when available.
+  static ({int qty, double rate, double total}) supplementaryCharge(
+    Map<String, dynamic> item,
+  ) {
+    double? number(dynamic value) {
+      final parsed = double.tryParse(value?.toString() ?? '');
+      return parsed != null && parsed.isFinite ? parsed : null;
+    }
+
+    final qty = (number(item['qty']) ?? number(item['quantity']) ?? 1).toInt();
+    final rate = number(item['rate']) ?? number(item['unit_price']);
+    final included = item['type']?.toString().trim().toLowerCase() == 'included';
+    final total = included
+        ? 0.0
+        : rate != null
+            ? qty * rate
+            : number(item['amount']) ?? number(item['total']) ?? 0.0;
+    return (qty: qty, rate: rate ?? (qty > 0 ? total / qty : 0.0), total: total);
+  }
+
   /// Calculates financial totals from a list of Boom Barrier line items.
   static BoomBarrierCalculationResult calculate({
     required List<BoomBarrierLineItem> items,

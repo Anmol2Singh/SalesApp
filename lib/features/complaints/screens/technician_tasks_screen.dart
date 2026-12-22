@@ -1,6 +1,7 @@
 // lib/features/complaints/screens/technician_tasks_screen.dart
 
 import 'package:flutter/material.dart';
+import 'package:salesapp/core/widgets/data_refresh_button.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -66,8 +67,8 @@ class _TechnicianTasksScreenState extends ConsumerState<TechnicianTasksScreen> {
 
   Future<void> _refresh() async {
     await Future.wait([
-      ref.read(complaintsProvider.notifier).load(refresh: true),
-      ref.read(installationsProvider.notifier).load(refresh: true),
+      ref.read(complaintsProvider.notifier).load(refresh: true, throwOnError: true),
+      ref.read(installationsProvider.notifier).load(refresh: true, throwOnError: true),
     ]);
   }
 
@@ -293,10 +294,10 @@ class _TechnicianTasksScreenState extends ConsumerState<TechnicianTasksScreen> {
               );
             },
           ),
-          IconButton(
+          DataRefreshButton(
             icon: const Icon(Icons.refresh, color: Colors.white),
             tooltip: 'Refresh',
-            onPressed: _refresh,
+            onPressed: () => _refresh(),
           ),
           IconButton(
             icon: const Icon(Icons.logout, color: Colors.white),
@@ -319,7 +320,7 @@ class _TechnicianTasksScreenState extends ConsumerState<TechnicianTasksScreen> {
         ),
       ),
       body: RefreshIndicator(
-        onRefresh: _refresh,
+        onRefresh: () => refreshWithFeedback(context, () => _refresh()),
         child: Column(
           children: [
             // Search Box

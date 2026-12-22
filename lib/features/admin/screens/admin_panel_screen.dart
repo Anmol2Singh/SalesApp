@@ -162,7 +162,10 @@ class AdminPanelScreen extends ConsumerWidget {
         ),
         body: TabBarView(
           children: [
-            const UserManagementScreen(isEmbedded: true),
+            const SafeArea(
+              top: false,
+              child: UserManagementScreen(isEmbedded: true),
+            ),
             const TechniciansTabScreen(isEmbedded: true),
             const ProductCatalogScreen(isEmbedded: true),
             const PdfTemplateScreen(isEmbedded: true),

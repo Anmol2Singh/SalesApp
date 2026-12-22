@@ -1,6 +1,7 @@
 // lib/features/installations/screens/installation_dashboard_screen.dart
 
 import 'package:flutter/material.dart';
+import 'package:salesapp/core/widgets/data_refresh_button.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/theme/app_theme.dart';
@@ -94,11 +95,10 @@ class _InstallationDashboardScreenState
           ),
           actions: [
             const DashboardSwitcherButton(),
-            IconButton(
+            DataRefreshButton(
               icon: const Icon(Icons.refresh, color: Colors.white, size: 20),
               tooltip: 'Refresh',
-              onPressed: () =>
-                  ref.read(installationsProvider.notifier).load(refresh: true),
+              onPressed: () => ref.read(installationsProvider.notifier).load(refresh: true, throwOnError: true),
             ),
             const SizedBox(width: 4),
           ],
@@ -231,11 +231,10 @@ class _InstallationDashboardScreenState
             ),
             actions: [
               const DashboardSwitcherButton(),
-              IconButton(
+              DataRefreshButton(
                 icon: const Icon(Icons.refresh, color: Colors.white, size: 20),
                 tooltip: 'Refresh',
-                onPressed: () =>
-                    ref.read(installationsProvider.notifier).load(refresh: true),
+                onPressed: () => ref.read(installationsProvider.notifier).load(refresh: true, throwOnError: true),
               ),
               IconButton(
                 icon: const Icon(Icons.logout, color: Colors.white, size: 20),

@@ -79,7 +79,7 @@ class AppConfigNotifier extends StateNotifier<AppConfigState> {
     super.dispose();
   }
 
-  Future<void> fetchConfig() async {
+  Future<void> fetchConfig({bool throwOnError = false}) async {
     try {
       final res = await _supabase
           .from('app_config')
@@ -109,6 +109,7 @@ class AppConfigNotifier extends StateNotifier<AppConfigState> {
     } catch (e) {
       // If table not yet migrated, default to locked for safety
       state = state.copyWith(isProductAddUnlocked: false, isLoading: false);
+      if (throwOnError) rethrow;
     }
   }
 

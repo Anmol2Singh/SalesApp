@@ -312,7 +312,7 @@ Future<void> _saveProfileSession(Profile profile) async {
 }
 
 final currentProfileProvider = Provider<Profile?>((ref) {
-  return ref.watch(authStateProvider).value;
+  return ref.watch(authStateProvider).valueOrNull;
 });
 
 // Auth controller

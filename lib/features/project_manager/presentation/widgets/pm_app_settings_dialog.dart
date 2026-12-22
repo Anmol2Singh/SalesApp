@@ -7,6 +7,8 @@ import 'package:printing/printing.dart';
 import '../../data/models/pm_company.dart';
 import '../../providers/pm_company_provider.dart';
 import '../../providers/pm_providers.dart';
+import '../../providers/pm_mode_provider.dart';
+import '../../data/services/pm_directory_export.dart';
 import 'pm_pdf_columns_config_dialog.dart';
 
 class PmAppSettingsDialog extends ConsumerStatefulWidget {
@@ -541,67 +543,56 @@ class _PmAppSettingsDialogState extends ConsumerState<PmAppSettingsDialog> {
                       ),
                       const SizedBox(height: 14),
 
-                      // Section 2: PDF Export Columns
-                      Container(
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF8FAFC),
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: const Color(0xFFE2E8F0)),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            const Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text('PDF Export Columns',
-                                      style: TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w800,
-                                          color: Color(0xFF0F172A))),
-                                  SizedBox(height: 2),
-                                  Text(
-                                    'Choose columns for Directory PDF',
-                                    style: TextStyle(
-                                        fontSize: 11, color: Color(0xFF64748B)),
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            InkWell(
-                              onTap: () {
-                                showDialog(
-                                  context: context,
-                                  builder: (ctx) =>
-                                      const PmPdfColumnsConfigDialog(),
-                                );
-                              },
-                              borderRadius: BorderRadius.circular(9999),
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 14, vertical: 6),
-                                decoration: BoxDecoration(
-                                  color: Colors.white,
-                                  borderRadius: BorderRadius.circular(9999),
-                                  border: Border.all(
-                                      color: const Color(0xFFCBD5E1)),
+                      for (final format in PmExportFormat.values) ...[
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: const Color(0xFFE2E8F0)),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text('${format.label} Export Columns',
+                                        style: const TextStyle(fontSize: 13,
+                                            fontWeight: FontWeight.w800, color: Color(0xFF0F172A))),
+                                    const SizedBox(height: 2),
+                                    Text('Choose columns for Directory ${format.label}',
+                                        style: const TextStyle(fontSize: 11, color: Color(0xFF64748B))),
+                                  ],
                                 ),
-                                child: const Text('Configure',
-                                    style: TextStyle(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: Color(0xFF0F172A))),
                               ),
-                            ),
-                          ],
+                              const SizedBox(width: 8),
+                              OutlinedButton(
+                                style: OutlinedButton.styleFrom(
+                                  backgroundColor: Colors.white,
+                                  foregroundColor: const Color(0xFF0F172A),
+                                  side: const BorderSide(color: Color(0xFFCBD5E1)),
+                                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                                  minimumSize: const Size(0, 32),
+                                ),
+                                onPressed: () {
+                                  final purchase = ref.read(pmRecordModeProvider).isPurchase;
+                                  showDialog<bool>(
+                                    context: context,
+                                    builder: (_) => PmPdfColumnsConfigDialog(
+                                      format: format,
+                                      isPurchase: purchase,
+                                    ),
+                                  );
+                                },
+                                child: const Text('Configure', style: TextStyle(
+                                    fontSize: 11.5, fontWeight: FontWeight.w700)),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 16),
+                        const SizedBox(height: 14),
+                      ],
 
                       // Section 4: MANAGE CREATED COMPANIES (Screenshot 1)
                       Wrap(

@@ -96,7 +96,7 @@ class BoomBarrierProposalDraft {
     this.optionTitle = 'Option 1',
     required this.items,
     required this.atActualCharges,
-    this.supplementaryItems = const [],
+    List<Map<String, dynamic>> supplementaryItems = const [],
     this.supplementarySubtotal = 0.0,
     required this.subtotal,
     this.gstPercent = 18.0,
@@ -124,7 +124,14 @@ class BoomBarrierProposalDraft {
     this.galleryIz2026Path,
     this.galleryIz2004Path,
     this.galleryNprsPath,
-  });
+  }) : supplementaryItems = supplementaryItems
+            .map((item) => Map<String, dynamic>.of(item))
+            .toList();
+
+  static double _charges(List<Map<String, dynamic>> items) =>
+      items.fold<double>(0, (sum, item) =>
+          sum + BoomBarrierMath.supplementaryCharge(item).total);
+
 
   /// Returns standard default specifications for a given model.
   static List<Map<String, dynamic>> defaultSpecsForModel(String modelNo) {
@@ -214,9 +221,12 @@ class BoomBarrierProposalDraft {
     final prof = profile ?? QgProductProfile.defaultBoomBarrier();
     final parseResult = QgBoomBarrierItemParser.parse(deal);
 
+    final charges = deal.supplementaryTerms.isEmpty
+        ? deal.supplementarySubtotal
+        : _charges(deal.supplementaryTerms);
     final mathResult = BoomBarrierMath.calculate(
       items: parseResult.lineItems,
-      supplementarySubtotal: deal.supplementarySubtotal,
+      supplementarySubtotal: charges,
       gstPercent: 18.0,
     );
 
@@ -281,8 +291,8 @@ class BoomBarrierProposalDraft {
       optionTitle: 'Option 1',
       items: parseResult.lineItems,
       atActualCharges: atActual,
-      supplementaryItems: List<Map<String, dynamic>>.from(deal.supplementaryTerms),
-      supplementarySubtotal: deal.supplementarySubtotal,
+      supplementaryItems: deal.supplementaryTerms,
+      supplementarySubtotal: charges,
       subtotal: mathResult.subtotal,
       gstPercent: mathResult.gstPercent,
       gstAmount: mathResult.gstAmount,
@@ -313,21 +323,11 @@ class BoomBarrierProposalDraft {
   }
 
   /// Recalculates financial totals using current line items and supplementary items.
-  void recalculateTotals() {
-    double suppSub = 0.0;
-    for (final s in supplementaryItems) {
-      final type = (s['type'] ?? '').toString().toLowerCase();
-      if (type != 'included') {
-        final q = (s['qty'] is num)
-            ? (s['qty'] as num).toInt()
-            : (int.tryParse(s['qty']?.toString() ?? '') ?? 1);
-        final r = (s['rate'] is num)
-            ? (s['rate'] as num).toDouble()
-            : (double.tryParse(s['rate']?.toString() ?? '') ?? 0.0);
-        suppSub += q * r;
-      }
+  void recalculateTotals({bool lastChargeRemoved = false}) {
+    // Some older quotes only have a saved subtotal, without itemized charges.
+    if (supplementaryItems.isNotEmpty || lastChargeRemoved) {
+      supplementarySubtotal = _charges(supplementaryItems);
     }
-    supplementarySubtotal = suppSub;
 
     final result = BoomBarrierMath.calculate(
       items: items,
@@ -336,6 +336,12 @@ class BoomBarrierProposalDraft {
     );
     subtotal = result.subtotal;
     gstAmount = result.gstAmount;
+    if (grandTotal != result.grandTotal) {
+      // Update the generated amount only, leaving custom acceptance text intact.
+      final previous = 'with Quotation Value ₹ ${BoomBarrierMath.formatIndianNumber(grandTotal)},';
+      final updated = 'with Quotation Value ₹ ${BoomBarrierMath.formatIndianNumber(result.grandTotal)},';
+      acceptanceP1 = acceptanceP1.replaceFirst(previous, updated);
+    }
     grandTotal = result.grandTotal;
   }
 
@@ -366,11 +372,13 @@ class BoomBarrierProposalDraft {
           .whereType<Map>()
           .map((m) => BoomBarrierAtActualLine.fromJson(Map<String, dynamic>.from(m)))
           .toList(),
-      supplementaryItems: ((json['supplementary_items'] ?? json['supplementaryItems'] as List?) ?? [])
+      supplementaryItems: (((json['supplementary_items'] ?? json['supplementaryItems']) as List?) ?? const [])
           .whereType<Map>()
           .map((m) => Map<String, dynamic>.from(m))
           .toList(),
-      supplementarySubtotal: (json['supplementary_subtotal'] ?? json['supplementarySubtotal'] as num?)?.toDouble() ?? 0.0,
+      supplementarySubtotal: double.tryParse(
+            (json['supplementary_subtotal'] ?? json['supplementarySubtotal']).toString(),
+          ) ?? 0.0,
       subtotal: (json['subtotal'] as num?)?.toDouble() ?? 0.0,
       gstPercent: (json['gst_percent'] as num?)?.toDouble() ?? 18.0,
       gstAmount: (json['gst_amount'] as num?)?.toDouble() ?? 0.0,

@@ -1,4 +1,5 @@
 import '../data/models/lead_model.dart';
+import 'package:salesapp/core/widgets/data_refresh_button.dart';
 import '../../../core/models/crm_date_filter.dart';
 import '../../../core/widgets/crm_date_filter_bar.dart';
 import 'package:flutter/material.dart';
@@ -196,17 +197,10 @@ class _LeadsListScreenState extends ConsumerState<LeadsListScreen> {
                 }
               },
             ),
-            IconButton(
+            DataRefreshButton(
               icon: const Icon(Icons.refresh),
               tooltip: 'Refresh',
-              onPressed: () {
-                ref.read(leadsProvider.notifier).load(refresh: true);
-                ref.read(prospectsProvider.notifier).load(refresh: true);
-                ref.invalidate(leadsWithPendingQuotationApprovalProvider);
-                ref.invalidate(leadsWithApprovedQuotationProvider);
-                ref.invalidate(leadsWithRejectedQuotationProvider);
-                ref.invalidate(leadQuotationsMetaMapProvider);
-              },
+              onPressed: () => _reloadPage(ref),
             ),
           ],
         ),
@@ -272,14 +266,7 @@ class _LeadsListScreenState extends ConsumerState<LeadsListScreen> {
           ),
           Expanded(
             child: RefreshIndicator(
-              onRefresh: () async {
-                ref.read(leadsProvider.notifier).load(refresh: true);
-                ref.read(prospectsProvider.notifier).load(refresh: true);
-                ref.invalidate(leadsWithPendingQuotationApprovalProvider);
-                ref.invalidate(leadsWithApprovedQuotationProvider);
-                ref.invalidate(leadsWithRejectedQuotationProvider);
-                ref.invalidate(leadQuotationsMetaMapProvider);
-              },
+              onRefresh: () => refreshWithFeedback(context, () => _reloadPage(ref)),
               child: leadsAsync.when(
                 data: (leads) {
                   final prospects = prospectsAsync.value ?? [];
@@ -1287,4 +1274,15 @@ class _SearchableProspectSheetState extends State<SearchableProspectSheet> {
       ),
     );
   }
+}
+
+Future<void> _reloadPage(WidgetRef ref) async {
+  await Future.wait<void>([
+    reloadState(ref, leadsProvider, ref.read(leadsProvider.notifier).load(refresh: true)),
+    reloadState(ref, prospectsProvider, ref.read(prospectsProvider.notifier).load(refresh: true)),
+    ref.refresh(leadsWithPendingQuotationApprovalProvider.future),
+    ref.refresh(leadsWithApprovedQuotationProvider.future),
+    ref.refresh(leadsWithRejectedQuotationProvider.future),
+    ref.refresh(leadQuotationsMetaMapProvider.future),
+  ]);
 }

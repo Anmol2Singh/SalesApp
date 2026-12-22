@@ -114,27 +114,38 @@ class ProductComboItem {
         uom: 'SET'),
   ];
 
-  static Future<List<ProductComboItem>> loadCombos(SupabaseClient supabase) async {
-    if (_cachedCombos != null && _cachedCombos!.isNotEmpty) {
-      return _cachedCombos!;
-    }
-
+  static Future<List<ProductComboItem>> loadCombos(SupabaseClient supabase,
+      {bool forceRefresh = false}) async {
     try {
-      final prodRes = await supabase.from('products').select('id, name, base_specs');
-      final invRes = await supabase.from('inventory_items').select('id, item_name, price, uom').order('item_name');
+      final prodRes =
+          await supabase.from('products').select('id, name, base_specs');
+      final invRes = await supabase
+          .from('inventory_items')
+          .select('id, item_name, price, uom')
+          .order('item_name');
 
       final List<Map<String, dynamic>> inventoryItems = (invRes as List? ?? [])
           .map((e) => e as Map<String, dynamic>)
           .toList();
 
+      String normalize(String s) =>
+          s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '');
+
+      bool hasTokenMatch(String text, String token) {
+        if (token.isEmpty) return false;
+        final escaped = RegExp.escape(token);
+        return RegExp('(?<![0-9a-z])$escaped(?![0-9a-z])').hasMatch(text);
+      }
+
       final List<ProductComboItem> combos = [];
 
       for (final p in (prodRes as List? ?? [])) {
-        final prodName = p['name'] as String? ?? '';
+        final prodName = (p['name'] as String? ?? '').trim();
         final specs = p['base_specs'] as Map<String, dynamic>? ?? {};
         List<String> capacities = [];
         if (specs['capacities'] is List) {
-          capacities = (specs['capacities'] as List).map((c) => c.toString()).toList();
+          capacities =
+              (specs['capacities'] as List).map((c) => c.toString()).toList();
         }
         if (capacities.isEmpty) {
           if (prodName.toLowerCase().contains('heat pump')) {
@@ -149,26 +160,65 @@ class ProductComboItem {
         }
 
         for (final cap in capacities) {
-          final displayName = '$prodName - $cap';
+          final capTrim = cap.trim();
+          final displayName = '$prodName - $capTrim';
           double price = 0.0;
           String uom = 'SET';
 
-          final cleanCap = cap.replaceAll(RegExp(r'\s+'), '').toLowerCase();
-          final cleanProd = prodName.toLowerCase();
+          final targetNorm = normalize(displayName);
+          final capLowerNoSpace =
+              capTrim.replaceAll(RegExp(r'\s+'), '').toLowerCase();
+          final prodNorm = normalize(prodName);
 
+          Map<String, dynamic>? matched;
+
+          // 1. Exact normalized full name match (highest priority)
           for (final inv in inventoryItems) {
-            final invName = (inv['item_name'] as String? ?? '').replaceAll(RegExp(r'\s+'), '').toLowerCase();
-            if (invName.contains(cleanCap) || (invName.contains(cleanProd) && invName.contains(cleanCap))) {
-              price = (inv['price'] as num?)?.toDouble() ?? 0.0;
-              uom = inv['uom'] as String? ?? 'SET';
+            final invRaw = (inv['item_name'] as String? ?? '').trim();
+            if (normalize(invRaw) == targetNorm) {
+              matched = inv;
               break;
             }
+          }
+
+          // 2. Boundary-safe match on capacity AND product name
+          //    Prevents "8kw" from matching "48kw", "18kw", "38kw", "58kw"
+          if (matched == null && capLowerNoSpace.isNotEmpty) {
+            for (final inv in inventoryItems) {
+              final invRaw = (inv['item_name'] as String? ?? '').trim();
+              final invNoSpace =
+                  invRaw.replaceAll(RegExp(r'\s+'), '').toLowerCase();
+              final invProdPart = normalize(invRaw);
+              if (invProdPart.contains(prodNorm) &&
+                  hasTokenMatch(invNoSpace, capLowerNoSpace)) {
+                matched = inv;
+                break;
+              }
+            }
+          }
+
+          // 3. Boundary-safe capacity-only fallback (still never matches 48kw for 8kw)
+          if (matched == null && capLowerNoSpace.isNotEmpty) {
+            for (final inv in inventoryItems) {
+              final invRaw = (inv['item_name'] as String? ?? '').trim();
+              final invNoSpace =
+                  invRaw.replaceAll(RegExp(r'\s+'), '').toLowerCase();
+              if (hasTokenMatch(invNoSpace, capLowerNoSpace)) {
+                matched = inv;
+                break;
+              }
+            }
+          }
+
+          if (matched != null) {
+            price = (matched['price'] as num?)?.toDouble() ?? 0.0;
+            uom = (matched['uom'] as String?) ?? 'SET';
           }
 
           combos.add(ProductComboItem(
             displayName: displayName,
             productName: prodName,
-            capacity: cap,
+            capacity: capTrim,
             price: price,
             uom: uom,
           ));
@@ -180,7 +230,8 @@ class ProductComboItem {
         final invName = inv['item_name'] as String? ?? '';
         final price = (inv['price'] as num?)?.toDouble() ?? 0.0;
         final uom = inv['uom'] as String? ?? 'NOS';
-        if (!combos.any((c) => c.displayName.toLowerCase() == invName.toLowerCase())) {
+        if (!combos.any(
+            (c) => normalize(c.displayName) == normalize(invName))) {
           combos.add(ProductComboItem(
             displayName: invName,
             productName: invName,
@@ -194,7 +245,11 @@ class ProductComboItem {
         _cachedCombos = combos;
         return combos;
       }
-    } catch (_) {}
+    } catch (_) {
+      if (_cachedCombos != null && _cachedCombos!.isNotEmpty) {
+        return _cachedCombos!;
+      }
+    }
 
     return defaultCombos;
   }
