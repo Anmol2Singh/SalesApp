@@ -1,6 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:salesapp/core/models/inventory_item.dart';
+import 'package:salesapp/core/models/supplementary_item.dart';
+import 'package:salesapp/features/admin/providers/inventory_provider.dart';
+import 'package:salesapp/features/project_manager/data/models/pm_checklist_item.dart';
+import 'package:salesapp/features/project_manager/presentation/tabs/pm_swh_checklist_tab.dart';
 import 'package:salesapp/features/project_manager/data/models/pm_project.dart';
 import 'package:salesapp/features/project_manager/data/models/pm_purchase.dart';
 import 'package:salesapp/features/project_manager/presentation/screens/pm_dashboard_screen.dart';
@@ -70,6 +75,85 @@ Widget _table({bool purchase = false}) => MaterialApp(
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  testWidgets('checklist searches both catalogs in one field', (tester) async {
+    _size(tester, const Size(1100, 920));
+    await tester.pumpWidget(ProviderScope(
+        overrides: [
+          pmChecklistItemsProvider('p').overrideWith((ref) async => []),
+          inventoryProvider.overrideWith((ref) async => [
+                InventoryItem(id: 'i', itemName: 'Pump motor', createdAt: now),
+              ]),
+          supplementaryItemsProvider.overrideWith((ref) async => [
+                const SupplementaryItem(
+                    name: 'Pump fitting', rate: 100, amount: 100),
+              ]),
+        ],
+        child: MaterialApp(
+            home: Scaffold(
+                body: PmSwhChecklistTab(projectId: 'p', onRefresh: () {})))));
+    await tester.pumpAndSettle();
+    await _tap(tester, 'Add Item');
+    final field = find.byType(TextFormField).first;
+    await tester.enterText(field, 'pump');
+    await tester.pumpAndSettle();
+    expect(find.text('Pump motor'), findsOneWidget);
+    await _tap(tester, 'Pump fitting');
+    expect(
+        tester.widget<TextFormField>(field).controller!.text, 'Pump fitting');
+    expect(tester.state<FormState>(find.byType(Form)).validate(), isTrue);
+  });
+
+  testWidgets('PM search preserves spaces and caret while matching words',
+      (tester) async {
+    _size(tester, const Size(1520, 1050));
+    await tester.pumpWidget(ProviderScope(overrides: [
+      pmProjectsListProvider.overrideWith((ref) async => _projects),
+      pmCustomerPaymentsListProvider.overrideWith((ref) async => []),
+    ], child: const MaterialApp(home: PmDashboardScreen())));
+    await tester.pumpAndSettle();
+    final field = find.byType(TextField).first;
+    for (final query in ['Office', 'Office ', 'Office 1']) {
+      await tester.enterText(field, query);
+      await tester.pumpAndSettle();
+      final controller = tester.widget<TextField>(field).controller!;
+      expect(controller.text, query);
+      expect(
+          controller.selection, TextSelection.collapsed(offset: query.length));
+    }
+    expect(find.text('1 Total'), findsOneWidget);
+  });
+
+  testWidgets('checklist fits with long remarks and visible actions',
+      (tester) async {
+    _size(tester, const Size(1440, 900));
+    final item = PmChecklistItem(
+        id: '1',
+        projectId: 'p',
+        itemName: 'Pump assembly',
+        remark: 'Long checklist note ' * 12,
+        createdAt: now);
+    await tester.pumpWidget(ProviderScope(
+        overrides: [
+          pmChecklistItemsProvider('p').overrideWith((ref) async => [item]),
+        ],
+        child: MaterialApp(
+            home: Scaffold(
+                body: PmSwhChecklistTab(projectId: 'p', onRefresh: () {})))));
+    for (final width in [1440.0, 1000.0, 768.0, 360.0]) {
+      tester.view.physicalSize = Size(width, 900);
+      await tester.pumpAndSettle();
+      expect(find.text(item.remark!), findsOneWidget);
+      expect(tester.getRect(find.byTooltip('Delete Item')).right,
+          lessThanOrEqualTo(width));
+      expect(
+          find.byWidgetPredicate((w) =>
+              w is SingleChildScrollView &&
+              w.scrollDirection == Axis.horizontal),
+          findsNothing);
+      expect(tester.takeException(), isNull);
+    }
+  });
 
   test(
       'calendar boundaries include the last date across month and year changes',

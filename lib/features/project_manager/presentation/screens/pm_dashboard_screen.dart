@@ -87,7 +87,7 @@ class _PmDashboardScreenState extends ConsumerState<PmDashboardScreen> {
               PmHeaderBar(
                 searchQuery: _searchQuery,
                 onSearchChanged: (val) =>
-                    setState(() => _searchQuery = val.trim()),
+                    setState(() => _searchQuery = val),
                 onRefresh: _refresh,
               ),
 
@@ -121,10 +121,10 @@ class _PmDashboardScreenState extends ConsumerState<PmDashboardScreen> {
                     ),
                   ),
                   data: (records) {
-                    final filtered = _searchQuery.isEmpty
+                    final filtered = _searchQuery.trim().isEmpty
                         ? List<dynamic>.of(records)
                         : records.where((dynamic r) {
-                            final q = _searchQuery.toLowerCase();
+                            final q = _searchQuery.trim().toLowerCase();
                             final siteName =
                                 (r.siteName ?? '').toString().toLowerCase();
                             final party = (r.partyPrintName ?? '')
@@ -854,7 +854,7 @@ class _PmDashboardScreenState extends ConsumerState<PmDashboardScreen> {
             ),
           ),
           data: (allPayments) {
-            final q = _searchQuery.toLowerCase();
+            final q = _searchQuery.trim().toLowerCase();
             final payments = q.isEmpty
                 ? allPayments
                 : allPayments.where((p) {

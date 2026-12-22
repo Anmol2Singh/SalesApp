@@ -8,6 +8,7 @@ import '../widgets/pm_button.dart';
 import '../widgets/pm_card.dart';
 import '../widgets/pm_badge.dart';
 import '../../../admin/providers/inventory_provider.dart';
+import '../../../../core/models/supplementary_item.dart';
 import '../../../../core/models/inventory_item.dart';
 
 class PmSwhChecklistTab extends ConsumerStatefulWidget {
@@ -25,13 +26,11 @@ class PmSwhChecklistTab extends ConsumerStatefulWidget {
 }
 
 class _PmSwhChecklistTabState extends ConsumerState<PmSwhChecklistTab> {
-  final ScrollController _hScrollCtrl = ScrollController();
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
 
   @override
   void dispose() {
-    _hScrollCtrl.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -171,107 +170,182 @@ class _PmSwhChecklistTabState extends ConsumerState<PmSwhChecklistTab> {
             else
               PmCard(
                 padding: EdgeInsets.zero,
-                child: Scrollbar(
-                  controller: _hScrollCtrl,
-                  thumbVisibility: true,
-                  trackVisibility: true,
-                  child: SingleChildScrollView(
-                    controller: _hScrollCtrl,
-                    scrollDirection: Axis.horizontal,
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minWidth: 1200),
-                      child: DataTable(
-                    headingRowColor: WidgetStateProperty.all(pm.secondary.withOpacity(0.6)),
-                    columns: const [
-                      DataColumn(label: Text('SR', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
-                      DataColumn(label: Text('ITEM NAME', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
-                      DataColumn(numeric: true, label: Text('REQ QTY', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
-                      DataColumn(label: Text('CUSTOMER SCOPE', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
-                      DataColumn(label: Text('OUR SCOPE', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
-                      DataColumn(numeric: true, label: Text('DISPATCH QTY', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
-                      DataColumn(label: Text('DISPATCHED', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
-                      DataColumn(numeric: true, label: Text('INSTALLED QTY', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
-                      DataColumn(label: Text('INSTALLED', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
-                      DataColumn(numeric: true, label: Text('BALANCE QTY', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
-                      DataColumn(label: Text('REMARK', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
-                      DataColumn(label: Text('ACTIONS', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
-                    ],
-                    rows: filteredItems.asMap().entries.map((entry) {
-                      final index = entry.key + 1;
-                      final item = entry.value;
+                child: LayoutBuilder(
+                  builder: (context, bounds) {
+                    const labels = [
+                      'SR',
+                      'ITEM NAME',
+                      'REQ QTY',
+                      'CUSTOMER SCOPE',
+                      'OUR SCOPE',
+                      'DISPATCH QTY',
+                      'DISPATCHED',
+                      'INSTALLED QTY',
+                      'INSTALLED',
+                      'BALANCE QTY',
+                      'REMARK',
+                      'ACTIONS',
+                    ];
+                    final compact =
+                        bounds.maxWidth <
+                        1000 * MediaQuery.textScalerOf(context).scale(12) / 12;
+                    Widget status(bool checked) => Icon(
+                      checked ? Icons.check_box : Icons.check_box_outline_blank,
+                      size: 20,
+                      color: checked ? pm.primary : pm.mutedForeground,
+                      semanticLabel: checked ? 'Yes' : 'No',
+                    );
+                    Widget heading(int i) => Text(
+                      labels[i],
+                      textAlign: compact || i == 1 || i == 10
+                          ? TextAlign.start
+                          : TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.bold,
+                        color: pm.mutedForeground,
+                      ),
+                    );
+                    final rows = <List<Widget>>[];
+                    for (final (index, item) in filteredItems.indexed) {
                       final balQty = item.reqQty - item.dispatchQty;
-                      return DataRow(
-                        cells: [
-                          DataCell(Text('#$index', style: TextStyle(fontSize: 11, color: pm.mutedForeground, fontWeight: FontWeight.bold))),
-                          DataCell(Text(item.itemName, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600))),
-                          DataCell(Text('${item.reqQty}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold))),
-                          DataCell(
-                            IgnorePointer(
-                              child: Checkbox(
-                                value: item.customerScope,
-                                onChanged: (_) {},
+                      rows.add([
+                        Text(
+                          '#${index + 1}',
+                          style: TextStyle(fontSize: 11, color: pm.mutedForeground),
+                        ),
+                        Text(
+                          item.itemName,
+                          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                        ),
+                        Text(
+                          '${item.reqQty}',
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                        ),
+                        status(item.customerScope),
+                        status(item.ourScope),
+                        Text('${item.dispatchQty}', style: const TextStyle(fontSize: 12)),
+                        status(item.dispatchYesNo),
+                        Text('${item.installedQty}', style: const TextStyle(fontSize: 12)),
+                        status(item.installationYesNo),
+                        Text(
+                          '$balQty',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: balQty > 0 ? pm.warning : pm.success,
+                          ),
+                        ),
+                        Text(
+                          item.remark ?? '-',
+                          style: TextStyle(fontSize: 12, color: pm.mutedForeground),
+                        ),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              icon: const Icon(LucideIcons.pencil, size: 14),
+                              tooltip: 'Edit Item',
+                              onPressed: () => _showAddEditModal(context, ref, item),
+                            ),
+                            IconButton(
+                              icon: Icon(LucideIcons.trash2, size: 14, color: pm.destructive),
+                              tooltip: 'Delete Item',
+                              onPressed: () async {
+                                await ref
+                                    .read(pmLedgerRepositoryProvider)
+                                    .deleteChecklistItem(item.id);
+                                ref.invalidate(pmChecklistItemsProvider(widget.projectId));
+                                widget.onRefresh();
+                              },
+                            ),
+                          ],
+                        ),
+                      ]);
+                    }
+                    if (compact) {
+                      return Column(
+                        children: [
+                          for (final row in rows)
+                            Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                border: Border(bottom: BorderSide(color: pm.border)),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Row(
+                                    children: [
+                                      row[0],
+                                      const SizedBox(width: 8),
+                                      Expanded(child: row[1]),
+                                      row.last,
+                                    ],
+                                  ),
+                                  Wrap(
+                                    runSpacing: 10,
+                                    children: [
+                                      for (int i = 2; i <= 9; i++)
+                                        SizedBox(
+                                          width:
+                                              (bounds.maxWidth - 24) /
+                                              (bounds.maxWidth >= 560 ? 4 : 2),
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [heading(i), row[i]],
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 10),
+                                  heading(10),
+                                  row[10],
+                                ],
                               ),
                             ),
-                          ),
-                          DataCell(
-                            IgnorePointer(
-                              child: Checkbox(
-                                value: item.ourScope,
-                                onChanged: (_) {},
-                              ),
-                            ),
-                          ),
-                          DataCell(Text('${item.dispatchQty}', style: const TextStyle(fontSize: 12))),
-                          DataCell(
-                            IgnorePointer(
-                              child: Checkbox(
-                                value: item.dispatchYesNo,
-                                onChanged: (_) {},
-                              ),
-                            ),
-                          ),
-                          DataCell(Text('${item.installedQty}', style: const TextStyle(fontSize: 12))),
-                          DataCell(
-                            IgnorePointer(
-                              child: Checkbox(
-                                value: item.installationYesNo,
-                                onChanged: (_) {},
-                              ),
-                            ),
-                          ),
-                          DataCell(Text(
-                            '$balQty',
-                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: balQty > 0 ? pm.warning : pm.success),
-                          )),
-                          DataCell(Text(item.remark ?? '-', style: TextStyle(fontSize: 12, color: pm.mutedForeground))),
-                          DataCell(
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                IconButton(
-                                  icon: const Icon(LucideIcons.pencil, size: 14),
-                                  tooltip: 'Edit Item',
-                                  onPressed: () => _showAddEditModal(context, ref, item),
-                                ),
-                                IconButton(
-                                  icon: Icon(LucideIcons.trash2, size: 14, color: pm.destructive),
-                                  tooltip: 'Delete Item',
-                                  onPressed: () async {
-                                    await ref.read(pmLedgerRepositoryProvider).deleteChecklistItem(item.id);
-                                    ref.invalidate(pmChecklistItemsProvider(widget.projectId));
-                                    widget.onRefresh();
-                                  },
-                                ),
-                              ],
-                            ),
-                          ),
                         ],
                       );
-                    }).toList(),
+                    }
+                    TableRow line(List<Widget> cells, {bool header = false}) => TableRow(
+                      decoration: BoxDecoration(
+                        color: header ? pm.secondary.withOpacity(0.6) : null,
+                        border: Border(bottom: BorderSide(color: pm.border)),
                       ),
-                    ),
-                  ),
+                      children: [
+                        for (int i = 0; i < cells.length; i++)
+                          Container(
+                            alignment: i == 1 || i == 10
+                                ? Alignment.centerLeft
+                                : Alignment.center,
+                            padding: EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: header
+                                  ? 10
+                                  : i == 11
+                                  ? 0
+                                  : 6,
+                            ),
+                            child: cells[i],
+                          ),
+                      ],
+                    );
+                    return Table(
+                      defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+                      columnWidths: const {
+                        0: FixedColumnWidth(44),
+                        1: FlexColumnWidth(2.3),
+                        2: FlexColumnWidth(.8),
+                        4: FlexColumnWidth(.75),
+                        10: FlexColumnWidth(2.1),
+                        11: FixedColumnWidth(108),
+                      },
+                      children: [
+                        line(List.generate(labels.length, heading), header: true),
+                        for (final row in rows) line(row),
+                      ],
+                    );
+                  },
                 ),
               ),
           ],
@@ -296,6 +370,27 @@ class _PmSwhChecklistTabState extends ConsumerState<PmSwhChecklistTab> {
   }
 }
 
+typedef _ChecklistOption = ({String itemName, String detail, double price});
+
+List<_ChecklistOption> _catalog(
+  List<InventoryItem> inventory,
+  List<SupplementaryItem> supplementary,
+) => [
+  for (final item in inventory)
+    (
+      itemName: item.itemName.trim(),
+      detail: [
+        'Inventory',
+        if (item.hsnSac != null) 'HSN: ${item.hsnSac}',
+        if (item.uom != null) 'Unit: ${item.uom}',
+      ].join(' - '),
+      price: item.price,
+    ),
+  for (final item in supplementary)
+    if (item.name.trim().isNotEmpty)
+      (itemName: item.name.trim(), detail: 'Supplementary - ${item.type}', price: item.rate),
+];
+
 class _ChecklistDialog extends ConsumerStatefulWidget {
   final String projectId;
   final PmChecklistItem? item;
@@ -313,6 +408,7 @@ class _ChecklistDialog extends ConsumerStatefulWidget {
 
 class _ChecklistDialogState extends ConsumerState<_ChecklistDialog> {
   final _formKey = GlobalKey<FormState>();
+  final _itemFocus = FocusNode();
   final _itemNameCtrl = TextEditingController();
   final _reqQtyCtrl = TextEditingController(text: '1');
   final _dispatchQtyCtrl = TextEditingController(text: '0');
@@ -342,6 +438,7 @@ class _ChecklistDialogState extends ConsumerState<_ChecklistDialog> {
 
   @override
   void dispose() {
+    _itemFocus.dispose();
     _itemNameCtrl.dispose();
     _reqQtyCtrl.dispose();
     _dispatchQtyCtrl.dispose();
@@ -391,7 +488,12 @@ class _ChecklistDialogState extends ConsumerState<_ChecklistDialog> {
   Widget build(BuildContext context) {
     final pm = context.pm;
     final inventoryAsync = ref.watch(inventoryProvider);
-    final inventoryItems = inventoryAsync.valueOrNull ?? [];
+    final supplementary = ref.watch(supplementaryItemsProvider);
+    final catalog = _catalog(
+      inventoryAsync.valueOrNull ?? const [],
+      supplementary.valueOrNull ?? const [],
+    );
+    final loading = inventoryAsync.isLoading || supplementary.isLoading;
 
     return Dialog(
       backgroundColor: pm.card,
@@ -418,42 +520,43 @@ class _ChecklistDialogState extends ConsumerState<_ChecklistDialog> {
                   const SizedBox(height: 14),
                   LayoutBuilder(
                     builder: (context, constraints) {
-                      return RawAutocomplete<InventoryItem>(
+                      return RawAutocomplete<_ChecklistOption>(
                         textEditingController: _itemNameCtrl,
-                        focusNode: FocusNode(),
-                        optionsBuilder: (TextEditingValue textVal) {
-                          if (textVal.text.isEmpty) {
-                            return inventoryItems.take(20);
+                        focusNode: _itemFocus,
+                        optionsBuilder: (textVal) async {
+                          final q = textVal.text.trim().toLowerCase();
+                          var items = catalog;
+                          if (loading) {
+                            final (inventory, extras) = await (
+                              ref.read(inventoryProvider.future),
+                              ref.read(supplementaryItemsProvider.future),
+                            ).wait;
+                            items = _catalog(inventory, extras);
                           }
-                          final q = textVal.text.toLowerCase();
-                          return inventoryItems.where((it) {
-                            return it.itemName.toLowerCase().contains(q) ||
-                                (it.hsnSac != null && it.hsnSac!.toLowerCase().contains(q)) ||
-                                (it.uom != null && it.uom!.toLowerCase().contains(q));
-                          });
+                          return items.where((it) =>
+                            it.itemName.toLowerCase().contains(q) ||
+                            it.detail.toLowerCase().contains(q)).toList();
                         },
-                        displayStringForOption: (InventoryItem it) => it.itemName,
-                        onSelected: (InventoryItem it) {
-                          _itemNameCtrl.text = it.itemName;
-                        },
+                        displayStringForOption: (it) => it.itemName,
                         fieldViewBuilder: (ctx, textCtrl, focusNode, onSubmitted) {
                           return TextFormField(
                             controller: textCtrl,
                             focusNode: focusNode,
+                            onFieldSubmitted: (_) => onSubmitted(),
                             validator: (v) {
                               final trimmed = v?.trim() ?? '';
                               if (trimmed.isEmpty) return 'Item name is required';
-                              if (inventoryItems.isNotEmpty) {
-                                final matches = inventoryItems.any((it) => it.itemName.toLowerCase() == trimmed.toLowerCase());
-                                if (!matches) {
-                                  return 'Must be an existing inventory item';
-                                }
+                              if (trimmed == widget.item?.itemName.trim()) return null;
+                              if (!catalog.any((it) => it.itemName.toLowerCase() == trimmed.toLowerCase())) {
+                                return loading
+                                    ? 'Items are loading. Please try again.'
+                                    : 'Select an inventory or supplementary item';
                               }
                               return null;
                             },
                             decoration: InputDecoration(
-                              labelText: 'Item Name / Description (Strictly Inventory)*',
-                              hintText: 'Search inventory item...',
+                              labelText: 'Inventory or supplementary item *',
+                              hintText: 'Search by name, HSN or unit...',
                               isDense: true,
                               prefixIcon: const Icon(LucideIcons.search, size: 16),
                               border: OutlineInputBorder(borderRadius: BorderRadius.circular(pm.radiusMd)),
@@ -497,12 +600,8 @@ class _ChecklistDialogState extends ConsumerState<_ChecklistDialog> {
                                                       color: pm.foreground,
                                                     ),
                                                   ),
-                                                  if (option.hsnSac != null || option.uom != null)
-                                                    Text(
-                                                      [
-                                                        if (option.hsnSac != null) 'HSN: ${option.hsnSac}',
-                                                        if (option.uom != null) 'Unit: ${option.uom}',
-                                                      ].join(' • '),
+                                                  Text(
+                                                      option.detail,
                                                       style: TextStyle(fontSize: 11, color: pm.mutedForeground),
                                                     ),
                                                 ],
