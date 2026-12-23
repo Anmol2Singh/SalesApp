@@ -46,6 +46,17 @@ class PmLedgerEntry {
   });
 
   factory PmLedgerEntry.fromJson(Map<String, dynamic> json) {
+    final isPurchaseRow =
+        json['purchase_id'] != null && json['project_id'] == null;
+
+    double pickAmount(String primaryKey, String fallbackKey) {
+      final primary = (json[primaryKey] as num?)?.toDouble();
+      final fallback = (json[fallbackKey] as num?)?.toDouble();
+      if (primary != null && primary != 0.0) return primary;
+      if (fallback != null && fallback != 0.0) return fallback;
+      return primary ?? fallback ?? 0.0;
+    }
+
     return PmLedgerEntry(
       id: json['id'] as String? ?? '',
       projectId: (json['project_id'] ?? json['purchase_id']) as String? ?? '',
@@ -61,9 +72,13 @@ class PmLedgerEntry {
       paymentReceipt: json['payment_receipt'] == true || json['payment_bill'] == true,
       salesMValue: (json['sales_m_value'] as num?)?.toDouble() ?? 0.0,
       mOutwardValue: (json['m_outward_value'] as num?)?.toDouble() ?? 0.0,
-      orderValue: (json['order_value'] ?? json['quotation_value'] as num?)?.toDouble() ?? 0.0,
+      orderValue: isPurchaseRow
+          ? pickAmount('quotation_value', 'order_value')
+          : pickAmount('order_value', 'quotation_value'),
       extraWorkValue: (json['extra_work_value'] as num?)?.toDouble() ?? 0.0,
-      paymentReceived: (json['payment_received'] ?? json['payment_paid'] as num?)?.toDouble() ?? 0.0,
+      paymentReceived: isPurchaseRow
+          ? pickAmount('payment_paid', 'payment_received')
+          : pickAmount('payment_received', 'payment_paid'),
       workRemark: json['work_remark'] as String?,
       createdAt: json['created_at'] != null
           ? DateTime.tryParse(json['created_at'] as String) ?? DateTime.now()

@@ -199,50 +199,53 @@ final dailyTransactionsFilterProvider = StateProvider<DailyTransactionsFilterSta
   return const DailyTransactionsFilterState();
 });
 
+/// Dedicated client-side search query so typing never triggers a Supabase refetch.
+final dailyTransactionsSearchQueryProvider = StateProvider<String>((ref) => '');
+
 final pmDailyTransactionsListProvider = FutureProvider.autoDispose<List<PmDailyTransaction>>((ref) async {
   final repo = ref.watch(pmDailyTransactionsRepositoryProvider);
   final activeCompany = ref.watch(pmActiveCompanyProvider);
-  final filter = ref.watch(dailyTransactionsFilterProvider);
 
-  DateTime? start = filter.startDate;
-  DateTime? end = filter.endDate;
+  // Select only server-side filter fields so searchQuery changes never refetch.
+  final timeframe = ref.watch(dailyTransactionsFilterProvider.select((f) => f.timeframe));
+  final startDate = ref.watch(dailyTransactionsFilterProvider.select((f) => f.startDate));
+  final endDate = ref.watch(dailyTransactionsFilterProvider.select((f) => f.endDate));
+  final firmName = ref.watch(dailyTransactionsFilterProvider.select((f) => f.firmName));
+  final partyName = ref.watch(dailyTransactionsFilterProvider.select((f) => f.partyName));
+  final paymentMode = ref.watch(dailyTransactionsFilterProvider.select((f) => f.paymentMode));
+  final transactionName = ref.watch(dailyTransactionsFilterProvider.select((f) => f.transactionName));
+  final entryNature = ref.watch(dailyTransactionsFilterProvider.select((f) => f.entryNature));
+  final flowType = ref.watch(dailyTransactionsFilterProvider.select((f) => f.flowType));
+
+  DateTime? start = startDate;
+  DateTime? end = endDate;
   final now = DateTime.now();
 
-  if (filter.timeframe == 'Today') {
+  if (timeframe == 'Today') {
     start = DateTime(now.year, now.month, now.day);
     end = DateTime(now.year, now.month, now.day, 23, 59, 59);
-  } else if (filter.timeframe == 'Week') {
+  } else if (timeframe == 'Week') {
     start = now.subtract(Duration(days: now.weekday - 1));
     end = now;
-  } else if (filter.timeframe == 'Month') {
+  } else if (timeframe == 'Month') {
     start = DateTime(now.year, now.month, 1);
     end = now;
-  } else if (filter.timeframe == 'Lifetime') {
+  } else if (timeframe == 'Lifetime') {
     start = null;
     end = null;
   }
 
-  final list = await repo.getDailyTransactions(
+  return repo.getDailyTransactions(
     companyId: activeCompany.id,
     startDate: start,
     endDate: end,
-    firmName: filter.firmName,
-    partyName: filter.partyName,
-    paymentMode: filter.paymentMode,
-    transactionName: filter.transactionName,
-    entryNature: filter.entryNature,
-    flowType: filter.flowType,
+    firmName: firmName,
+    partyName: partyName,
+    paymentMode: paymentMode,
+    transactionName: transactionName,
+    entryNature: entryNature,
+    flowType: flowType,
   );
-
-  if (filter.searchQuery.isEmpty) return list;
-  final q = filter.searchQuery.toLowerCase();
-  return list.where((t) {
-    return t.partyName.toLowerCase().contains(q) ||
-        t.firmName.toLowerCase().contains(q) ||
-        t.transactionName.toLowerCase().contains(q) ||
-        t.paymentMode.toLowerCase().contains(q) ||
-        (t.remark?.toLowerCase().contains(q) ?? false);
-  }).toList();
 });
 
 final pmTransactionPurposesProvider = FutureProvider.autoDispose<List<PmTransactionPurpose>>((ref) async {

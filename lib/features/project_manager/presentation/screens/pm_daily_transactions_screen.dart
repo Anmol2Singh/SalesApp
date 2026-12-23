@@ -1,3 +1,4 @@
+import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:salesapp/core/widgets/data_refresh_button.dart';
 import 'package:flutter/services.dart';
@@ -13,6 +14,7 @@ import '../widgets/pm_card.dart';
 import '../widgets/pm_badge.dart';
 import '../widgets/pm_button.dart';
 import '../widgets/pm_stat_card.dart';
+import '../widgets/pm_daily_transactions_report_dialog.dart';
 import '../../data/models/pm_daily_transaction.dart';
 import '../../data/models/pm_transaction_purpose.dart';
 import '../../data/repositories/pm_daily_transactions_repository.dart';
@@ -36,11 +38,9 @@ class _PmDailyTransactionsScreenState extends ConsumerState<PmDailyTransactionsS
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final currentQuery = ref.read(dailyTransactionsFilterProvider).searchQuery;
+      final currentQuery = ref.read(dailyTransactionsSearchQueryProvider);
       if (currentQuery.isNotEmpty) {
-        ref.read(dailyTransactionsFilterProvider.notifier).update(
-              (s) => s.copyWith(searchQuery: ''),
-            );
+        ref.read(dailyTransactionsSearchQueryProvider.notifier).state = '';
       }
     });
   }
@@ -48,12 +48,17 @@ class _PmDailyTransactionsScreenState extends ConsumerState<PmDailyTransactionsS
   @override
   void dispose() {
     try {
-      ref.read(dailyTransactionsFilterProvider.notifier).update(
-            (s) => s.copyWith(searchQuery: ''),
-          );
+      ref.read(dailyTransactionsSearchQueryProvider.notifier).state = '';
     } catch (_) {}
     _searchController.dispose();
     super.dispose();
+  }
+
+  void _openReportDialog() {
+    showDialog(
+      context: context,
+      builder: (ctx) => const PmDailyTransactionsReportDialog(),
+    );
   }
 
   void _openTransactionDialog([PmDailyTransaction? editing]) {
@@ -159,6 +164,19 @@ class _PmDailyTransactionsScreenState extends ConsumerState<PmDailyTransactionsS
                   ),
                   const Spacer(),
                   PmButton(
+                    variant: PmButtonVariant.outline,
+                    onPressed: _openReportDialog,
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(LucideIcons.fileBarChart2, size: 14),
+                        SizedBox(width: 6),
+                        Text('Report'),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  PmButton(
                     onPressed: () => _openTransactionDialog(),
                     child: const Row(
                       mainAxisSize: MainAxisSize.min,
@@ -199,7 +217,21 @@ class _PmDailyTransactionsScreenState extends ConsumerState<PmDailyTransactionsS
                     ],
                   ),
                 ),
-                data: (transactions) {
+                data: (allTransactions) {
+                  // Client-side search filtering (instant, zero page refresh)
+                  final searchQuery =
+                      ref.watch(dailyTransactionsSearchQueryProvider).trim().toLowerCase();
+                  final transactions = searchQuery.isEmpty
+                      ? allTransactions
+                      : allTransactions.where((t) {
+                          return t.partyName.toLowerCase().contains(searchQuery) ||
+                              t.firmName.toLowerCase().contains(searchQuery) ||
+                              t.transactionName.toLowerCase().contains(searchQuery) ||
+                              t.paymentMode.toLowerCase().contains(searchQuery) ||
+                              t.entryNature.displayName.toLowerCase().contains(searchQuery) ||
+                              (t.remark?.toLowerCase().contains(searchQuery) ?? false);
+                        }).toList();
+
                   // Calculate Summary Totals
                   double totalCredit = 0;
                   double totalDebit = 0;
@@ -325,10 +357,10 @@ class _PmDailyTransactionsScreenState extends ConsumerState<PmDailyTransactionsS
                                                 icon: Icon(LucideIcons.x, size: 16, color: pm.mutedForeground),
                                                 onPressed: () {
                                                   _searchController.clear();
-                                                  setState(() {});
-                                                  ref.read(dailyTransactionsFilterProvider.notifier).update(
-                                                        (s) => s.copyWith(searchQuery: ''),
-                                                      );
+                                                  ref
+                                                      .read(dailyTransactionsSearchQueryProvider
+                                                          .notifier)
+                                                      .state = '';
                                                 },
                                               )
                                             : null,
@@ -344,10 +376,10 @@ class _PmDailyTransactionsScreenState extends ConsumerState<PmDailyTransactionsS
                                         ),
                                       ),
                                       onChanged: (val) {
-                                        setState(() {});
-                                        ref.read(dailyTransactionsFilterProvider.notifier).update(
-                                              (s) => s.copyWith(searchQuery: val.trim()),
-                                            );
+                                        ref
+                                            .read(dailyTransactionsSearchQueryProvider
+                                                .notifier)
+                                            .state = val;
                                       },
                                     ),
                                   ),
@@ -1405,6 +1437,8 @@ class PmPartyOption {
         return const Color(0xFF0D9488); // Teal
       case 'Project':
         return const Color(0xFF7C3AED); // Purple
+      case 'Employee':
+        return const Color(0xFFEC4899); // Pink / Rose
       default:
         return const Color(0xFFD97706); // Amber
     }
@@ -1443,28 +1477,25 @@ final pmDailyTransactionPartiesProvider = FutureProvider.autoDispose<List<PmPart
     }
   } catch (_) {}
 
-  // 2. Fetch Vendors from pm_purchases for active company
+  // 2. Fetch Vendors from pm_purchases (uses site_name, party_print_name, firm_name, mobile_number)
   try {
     final vendRes = await supabase
         .from('pm_purchases')
-        .select('site_name, party_name, firm_name, mobile_number')
+        .select('site_name, party_print_name, firm_name, mobile_number')
         .eq('company_id', activeCompany.id)
         .order('site_name', ascending: true);
     for (final v in (vendRes as List)) {
       final site = (v['site_name'] as String? ?? '').trim();
-      final party = (v['party_name'] as String? ?? '').trim();
+      final party = (v['party_print_name'] as String? ?? '').trim();
       final firm = (v['firm_name'] as String? ?? '').trim();
       final phone = (v['mobile_number'] as String? ?? '').trim();
       final name = site.isNotEmpty ? site : party;
       if (name.isNotEmpty) {
-        uniqueMap.putIfAbsent(
-          name.toLowerCase(),
-          () => PmPartyOption(
-            name: name,
-            firmName: firm.isNotEmpty ? firm : (party.isNotEmpty && party != name ? party : null),
-            phone: phone.isNotEmpty ? phone : null,
-            category: 'Vendor',
-          ),
+        uniqueMap['vendor:${name.toLowerCase()}'] = PmPartyOption(
+          name: name,
+          firmName: firm.isNotEmpty ? firm : (party.isNotEmpty && party != name ? party : null),
+          phone: phone.isNotEmpty ? phone : null,
+          category: 'Vendor',
         );
       }
     }
@@ -1491,7 +1522,39 @@ final pmDailyTransactionPartiesProvider = FutureProvider.autoDispose<List<PmPart
     }
   } catch (_) {}
 
-  // 4. Fetch distinct party names from existing pm_daily_transactions
+  // 4. Fetch ALL Employees (staff & technicians, excluding customers & deactivated)
+  try {
+    final empRes = await supabase
+        .from('profiles')
+        .select('full_name, phone, role, roles, is_active, deleted_at, email')
+        .isFilter('deleted_at', null)
+        .order('full_name', ascending: true);
+    for (final e in (empRes as List)) {
+      if (e['is_active'] == false) continue;
+      final email = (e['email'] as String? ?? '').toLowerCase();
+      if (email.endsWith('@izyheat-customer.com')) continue;
+      final role = (e['role'] as String? ?? '').toLowerCase();
+      final roles = (e['roles'] as List?)?.map((r) => r.toString().toLowerCase()).toList() ?? [];
+      if (role == 'customer' && (roles.isEmpty || roles.every((r) => r == 'customer'))) continue;
+      if (roles.contains('deactivated')) continue;
+
+      final fullName = (e['full_name'] as String? ?? '').trim();
+      final phone = (e['phone'] as String? ?? '').trim();
+      if (fullName.isNotEmpty) {
+        final displayRole = (role.isNotEmpty ? role : (roles.isNotEmpty ? roles.first : 'staff'))
+            .replaceAll('_', ' ')
+            .toUpperCase();
+        uniqueMap['employee:${fullName.toLowerCase()}'] = PmPartyOption(
+          name: fullName,
+          firmName: displayRole,
+          phone: phone.isNotEmpty ? phone : null,
+          category: 'Employee',
+        );
+      }
+    }
+  } catch (_) {}
+
+  // 5. Fetch distinct party names from existing pm_daily_transactions
   try {
     final txRes = await supabase
         .from('pm_daily_transactions')
@@ -1503,14 +1566,16 @@ final pmDailyTransactionPartiesProvider = FutureProvider.autoDispose<List<PmPart
       final party = (t['party_name'] as String? ?? '').trim();
       final firm = (t['firm_name'] as String? ?? '').trim();
       if (party.isNotEmpty) {
-        uniqueMap.putIfAbsent(
-          party.toLowerCase(),
-          () => PmPartyOption(
+        final key = party.toLowerCase();
+        if (!uniqueMap.containsKey(key) &&
+            !uniqueMap.containsKey('vendor:$key') &&
+            !uniqueMap.containsKey('employee:$key')) {
+          uniqueMap[key] = PmPartyOption(
             name: party,
             firmName: firm.isNotEmpty ? firm : null,
             category: 'Party',
-          ),
-        );
+          );
+        }
       }
     }
   } catch (_) {}
@@ -1628,38 +1693,56 @@ class _PartySearchDialogState extends ConsumerState<_PartySearchDialog> {
               ),
               const SizedBox(height: 12),
 
-              // Category Filter Chips
+              // Category Filter Chips (horizontally scrollable with mouse/touch drag)
               partiesAsync.maybeWhen(
                 data: (parties) {
-                  final categories = ['All', 'Customer', 'Vendor', 'Project', 'Party'];
-                  return SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: categories.map((cat) {
-                        final isSelected = _selectedCategory == cat;
-                        final count = cat == 'All'
-                            ? parties.length
-                            : parties.where((p) => p.category == cat).length;
-                        return Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: ChoiceChip(
-                            label: Text(
-                              '$cat ($count)',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                                color: isSelected ? Colors.white : const Color(0xFF475569),
+                  final categories = [
+                    'All',
+                    'Customer',
+                    'Vendor',
+                    'Employee',
+                    'Project',
+                    'Party'
+                  ];
+                  return ScrollConfiguration(
+                    behavior: ScrollConfiguration.of(context).copyWith(
+                      dragDevices: {
+                        PointerDeviceKind.touch,
+                        PointerDeviceKind.mouse,
+                        PointerDeviceKind.trackpad,
+                      },
+                    ),
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      physics: const BouncingScrollPhysics(),
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Row(
+                        children: categories.map((cat) {
+                          final isSelected = _selectedCategory == cat;
+                          final count = cat == 'All'
+                              ? parties.length
+                              : parties.where((p) => p.category == cat).length;
+                          return Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: ChoiceChip(
+                              label: Text(
+                                '$cat ($count)',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                                  color: isSelected ? Colors.white : const Color(0xFF475569),
+                                ),
                               ),
+                              selected: isSelected,
+                              selectedColor: const Color(0xFF2563EB),
+                              backgroundColor: const Color(0xFFF1F5F9),
+                              onSelected: (val) {
+                                if (val) setState(() => _selectedCategory = cat);
+                              },
                             ),
-                            selected: isSelected,
-                            selectedColor: const Color(0xFF2563EB),
-                            backgroundColor: const Color(0xFFF1F5F9),
-                            onSelected: (val) {
-                              if (val) setState(() => _selectedCategory = cat);
-                            },
-                          ),
-                        );
-                      }).toList(),
+                          );
+                        }).toList(),
+                      ),
                     ),
                   );
                 },
