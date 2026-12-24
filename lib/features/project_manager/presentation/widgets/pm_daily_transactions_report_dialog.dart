@@ -515,12 +515,24 @@ class _PmDailyTransactionsReportDialogState
     final parties = _uniqueValues((t) => t.partyName);
     final purposes = _uniqueValues((t) => t.transactionName);
 
+    final screenWidth = MediaQuery.of(context).size.width;
+    final isMobile = screenWidth < 600;
+
     return Dialog(
+      insetPadding: EdgeInsets.symmetric(
+        horizontal: isMobile ? 10 : 24,
+        vertical: isMobile ? 16 : 24,
+      ),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 960, maxHeight: 740),
+        constraints: BoxConstraints(
+          maxWidth: 960,
+          maxHeight: isMobile
+              ? MediaQuery.of(context).size.height * 0.92
+              : 740,
+        ),
         child: Padding(
-          padding: const EdgeInsets.all(20),
+          padding: EdgeInsets.all(isMobile ? 14 : 20),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -528,47 +540,53 @@ class _PmDailyTransactionsReportDialogState
               Row(
                 children: [
                   Container(
-                    padding: const EdgeInsets.all(9),
+                    padding: EdgeInsets.all(isMobile ? 7 : 9),
                     decoration: BoxDecoration(
                       color: pm.primary.withValues(alpha: 0.1),
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Icon(LucideIcons.fileSpreadsheet,
-                        color: pm.primary, size: 20),
+                        color: pm.primary, size: isMobile ? 18 : 20),
                   ),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: 10),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Daily Transactions Report',
+                          isMobile ? 'Daily Report' : 'Daily Transactions Report',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: 17,
+                            fontSize: isMobile ? 15.5 : 17,
                             fontWeight: FontWeight.w700,
                             color: pm.foreground,
                           ),
                         ),
                         Text(
                           _rangeLabel(),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                              fontSize: 12, color: pm.mutedForeground),
+                              fontSize: 11.5, color: pm.mutedForeground),
                         ),
                       ],
                     ),
                   ),
-                  TextButton.icon(
+                  IconButton(
                     onPressed: _resetFilters,
-                    icon: const Icon(LucideIcons.rotateCcw, size: 14),
-                    label: const Text('Reset', style: TextStyle(fontSize: 12)),
+                    tooltip: 'Reset filters',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(LucideIcons.rotateCcw, size: 17),
                   ),
                   IconButton(
                     icon: const Icon(Icons.close, size: 20),
+                    visualDensity: VisualDensity.compact,
                     onPressed: () => Navigator.pop(context),
                   ),
                 ],
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 12),
 
               // Timeframe chips
               SingleChildScrollView(
@@ -615,76 +633,175 @@ class _PmDailyTransactionsReportDialogState
               ),
               const SizedBox(height: 10),
 
-              // All Dropdown Filters + Search
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  SizedBox(
-                    width: 210,
-                    child: TextField(
-                      controller: _searchCtrl,
-                      onChanged: (v) => setState(() => _searchQuery = v),
-                      style: const TextStyle(fontSize: 12.5),
-                      decoration: InputDecoration(
-                        hintText: 'Search keyword...',
-                        prefixIcon: const Icon(LucideIcons.search, size: 15),
-                        isDense: true,
-                        contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 10),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(8),
-                          borderSide: BorderSide(color: pm.border),
+              // All Dropdown Filters + Search (2-column grid on mobile!)
+              if (isMobile) ...[
+                TextField(
+                  controller: _searchCtrl,
+                  onChanged: (v) => setState(() => _searchQuery = v),
+                  style: const TextStyle(fontSize: 12.5),
+                  decoration: InputDecoration(
+                    hintText: 'Search keyword...',
+                    prefixIcon: const Icon(LucideIcons.search, size: 15),
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 10),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8),
+                      borderSide: BorderSide(color: pm.border),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _buildFilterDropdown(
+                        label: 'Type',
+                        value: _entryNature,
+                        items: const ['ALL', 'Sale', 'Purchase', 'Expense'],
+                        onChanged: (v) => setState(() => _entryNature = v),
+                        pm: pm,
+                        width: double.infinity,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _buildFilterDropdown(
+                        label: 'Flow',
+                        value: _flowType,
+                        items: const ['ALL', 'Credit', 'Debit'],
+                        onChanged: (v) => setState(() => _flowType = v),
+                        pm: pm,
+                        width: double.infinity,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _buildFilterDropdown(
+                        label: 'Mode',
+                        value:
+                            modes.contains(_paymentMode) ? _paymentMode : 'ALL',
+                        items: ['ALL', ...modes],
+                        onChanged: (v) => setState(() => _paymentMode = v),
+                        pm: pm,
+                        width: double.infinity,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _buildFilterDropdown(
+                        label: 'Firm',
+                        value: firms.contains(_firmName) ? _firmName : 'ALL',
+                        items: ['ALL', ...firms],
+                        onChanged: (v) => setState(() => _firmName = v),
+                        pm: pm,
+                        width: double.infinity,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _buildFilterDropdown(
+                        label: 'Party / Emp',
+                        value:
+                            parties.contains(_partyName) ? _partyName : 'ALL',
+                        items: ['ALL', ...parties],
+                        onChanged: (v) => setState(() => _partyName = v),
+                        pm: pm,
+                        width: double.infinity,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _buildFilterDropdown(
+                        label: 'Purpose',
+                        value:
+                            purposes.contains(_purpose) ? _purpose : 'ALL',
+                        items: ['ALL', ...purposes],
+                        onChanged: (v) => setState(() => _purpose = v),
+                        pm: pm,
+                        width: double.infinity,
+                      ),
+                    ),
+                  ],
+                ),
+              ] else
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    SizedBox(
+                      width: 210,
+                      child: TextField(
+                        controller: _searchCtrl,
+                        onChanged: (v) => setState(() => _searchQuery = v),
+                        style: const TextStyle(fontSize: 12.5),
+                        decoration: InputDecoration(
+                          hintText: 'Search keyword...',
+                          prefixIcon: const Icon(LucideIcons.search, size: 15),
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 10),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                            borderSide: BorderSide(color: pm.border),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  _buildFilterDropdown(
-                    label: 'Type',
-                    value: _entryNature,
-                    items: const ['ALL', 'Sale', 'Purchase', 'Expense'],
-                    onChanged: (v) => setState(() => _entryNature = v),
-                    pm: pm,
-                  ),
-                  _buildFilterDropdown(
-                    label: 'Flow',
-                    value: _flowType,
-                    items: const ['ALL', 'Credit', 'Debit'],
-                    onChanged: (v) => setState(() => _flowType = v),
-                    pm: pm,
-                  ),
-                  _buildFilterDropdown(
-                    label: 'Mode',
-                    value: modes.contains(_paymentMode) ? _paymentMode : 'ALL',
-                    items: ['ALL', ...modes],
-                    onChanged: (v) => setState(() => _paymentMode = v),
-                    pm: pm,
-                  ),
-                  _buildFilterDropdown(
-                    label: 'Firm',
-                    value: firms.contains(_firmName) ? _firmName : 'ALL',
-                    items: ['ALL', ...firms],
-                    onChanged: (v) => setState(() => _firmName = v),
-                    pm: pm,
-                  ),
-                  _buildFilterDropdown(
-                    label: 'Party / Emp',
-                    value: parties.contains(_partyName) ? _partyName : 'ALL',
-                    items: ['ALL', ...parties],
-                    onChanged: (v) => setState(() => _partyName = v),
-                    pm: pm,
-                    width: 170,
-                  ),
-                  _buildFilterDropdown(
-                    label: 'Purpose',
-                    value: purposes.contains(_purpose) ? _purpose : 'ALL',
-                    items: ['ALL', ...purposes],
-                    onChanged: (v) => setState(() => _purpose = v),
-                    pm: pm,
-                    width: 160,
-                  ),
-                ],
-              ),
+                    _buildFilterDropdown(
+                      label: 'Type',
+                      value: _entryNature,
+                      items: const ['ALL', 'Sale', 'Purchase', 'Expense'],
+                      onChanged: (v) => setState(() => _entryNature = v),
+                      pm: pm,
+                    ),
+                    _buildFilterDropdown(
+                      label: 'Flow',
+                      value: _flowType,
+                      items: const ['ALL', 'Credit', 'Debit'],
+                      onChanged: (v) => setState(() => _flowType = v),
+                      pm: pm,
+                    ),
+                    _buildFilterDropdown(
+                      label: 'Mode',
+                      value: modes.contains(_paymentMode) ? _paymentMode : 'ALL',
+                      items: ['ALL', ...modes],
+                      onChanged: (v) => setState(() => _paymentMode = v),
+                      pm: pm,
+                    ),
+                    _buildFilterDropdown(
+                      label: 'Firm',
+                      value: firms.contains(_firmName) ? _firmName : 'ALL',
+                      items: ['ALL', ...firms],
+                      onChanged: (v) => setState(() => _firmName = v),
+                      pm: pm,
+                    ),
+                    _buildFilterDropdown(
+                      label: 'Party / Emp',
+                      value: parties.contains(_partyName) ? _partyName : 'ALL',
+                      items: ['ALL', ...parties],
+                      onChanged: (v) => setState(() => _partyName = v),
+                      pm: pm,
+                      width: 170,
+                    ),
+                    _buildFilterDropdown(
+                      label: 'Purpose',
+                      value: purposes.contains(_purpose) ? _purpose : 'ALL',
+                      items: ['ALL', ...purposes],
+                      onChanged: (v) => setState(() => _purpose = v),
+                      pm: pm,
+                      width: 160,
+                    ),
+                  ],
+                ),
               const SizedBox(height: 14),
 
               // Summary Strip

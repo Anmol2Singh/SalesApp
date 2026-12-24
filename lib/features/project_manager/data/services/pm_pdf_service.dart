@@ -83,6 +83,231 @@ class PmPdfService {
     return pdf.save();
   }
 
+  /// Generate a clean, minimal PDF containing ONLY the Customer/Vendor name
+  /// and the Financial Ledger table (with net totals & balance).
+  static Future<Uint8List> generateFinancialLedgerOnlyPdf({
+    required String partyName,
+    required List<PmLedgerEntry> entries,
+    required bool isPurchase,
+    String? periodLabel,
+  }) async {
+    final pdf = pw.Document();
+    final money = NumberFormat('#,##,##0.00', 'en_IN');
+
+    double totalSalesM = 0;
+    double totalMOut = 0;
+    double totalOrderVal = 0;
+    double totalExtra = 0;
+    double totalPaid = 0;
+
+    for (final e in entries) {
+      totalSalesM += e.salesMValue;
+      totalMOut += e.mOutwardValue;
+      totalOrderVal += e.orderValue;
+      totalExtra += e.extraWorkValue;
+      totalPaid += e.paymentReceived;
+    }
+
+    final balance = isPurchase
+        ? (totalOrderVal - totalPaid)
+        : (totalOrderVal + totalExtra - totalPaid);
+
+    final headers = isPurchase
+        ? [
+            'SR',
+            'DATE',
+            'PAYMENT TYPE',
+            'PARTICULARS',
+            'BILL',
+            'QUOTATION VAL',
+            'PAID',
+          ]
+        : [
+            'SR',
+            'DATE',
+            'PAYMENT TYPE',
+            'PARTICULARS',
+            'BILL',
+            'SALES M',
+            'M OUT',
+            'ORDER VAL',
+            'EXTRA WRK',
+            'RECEIVED',
+          ];
+
+    final rows = <List<String>>[];
+    for (int i = 0; i < entries.length; i++) {
+      final e = entries[i];
+      if (isPurchase) {
+        final billLabel = e.billReceived
+            ? 'BILL RECEIVED'
+            : (e.paymentBill ? 'PAYMENT BILL' : 'PENDING');
+        rows.add([
+          '${i + 1}',
+          _dateFormat.format(e.date),
+          (e.paymentType ?? '-').toUpperCase(),
+          e.particulars ?? '-',
+          billLabel,
+          e.orderValue > 0 ? money.format(e.orderValue) : '-',
+          money.format(e.paymentReceived),
+        ]);
+      } else {
+        final billLabel = e.billSubmitted
+            ? 'SUBMITTED'
+            : (e.paymentReceipt ? 'RECEIPT' : 'PENDING');
+        rows.add([
+          '${i + 1}',
+          _dateFormat.format(e.date),
+          (e.paymentType ?? '-').toUpperCase(),
+          e.particulars ?? '-',
+          billLabel,
+          e.salesMValue > 0 ? money.format(e.salesMValue) : '-',
+          e.mOutwardValue > 0 ? money.format(e.mOutwardValue) : '-',
+          e.orderValue > 0 ? money.format(e.orderValue) : '-',
+          e.extraWorkValue > 0 ? money.format(e.extraWorkValue) : '-',
+          e.paymentReceived > 0 ? money.format(e.paymentReceived) : '-',
+        ]);
+      }
+    }
+
+    // Net totals footer row inside table
+    if (isPurchase) {
+      rows.add([
+        '',
+        '',
+        '',
+        'NET TOTALS:',
+        '',
+        money.format(totalOrderVal),
+        money.format(totalPaid),
+      ]);
+    } else {
+      rows.add([
+        '',
+        '',
+        '',
+        'NET TOTALS:',
+        '',
+        money.format(totalSalesM),
+        money.format(totalMOut),
+        money.format(totalOrderVal),
+        money.format(totalExtra),
+        money.format(totalPaid),
+      ]);
+    }
+
+    final moneyStartCol = isPurchase ? 5 : 5;
+
+    pdf.addPage(
+      pw.MultiPage(
+        pageFormat: isPurchase ? PdfPageFormat.a4 : PdfPageFormat.a4.landscape,
+        margin: const pw.EdgeInsets.all(24),
+        build: (context) => [
+          // Minimal header: Customer / Vendor Name only
+          pw.Row(
+            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: pw.CrossAxisAlignment.end,
+            children: [
+              pw.Expanded(
+                child: pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    pw.Text(
+                      isPurchase ? 'VENDOR' : 'CUSTOMER',
+                      style: pw.TextStyle(
+                        fontSize: 8.5,
+                        fontWeight: pw.FontWeight.bold,
+                        color: PdfColors.grey600,
+                        letterSpacing: 0.8,
+                      ),
+                    ),
+                    pw.SizedBox(height: 2),
+                    pw.Text(
+                      partyName,
+                      style: pw.TextStyle(
+                        fontSize: 16,
+                        fontWeight: pw.FontWeight.bold,
+                        color: PdfColors.blueGrey900,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.end,
+                children: [
+                  pw.Text(
+                    'FINANCIAL LEDGER',
+                    style: pw.TextStyle(
+                      fontSize: 10,
+                      fontWeight: pw.FontWeight.bold,
+                      color: PdfColors.indigo900,
+                    ),
+                  ),
+                  if (periodLabel != null && periodLabel.isNotEmpty)
+                    pw.Text(
+                      periodLabel,
+                      style: const pw.TextStyle(
+                        fontSize: 8.5,
+                        color: PdfColors.grey600,
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+          pw.SizedBox(height: 8),
+          pw.Divider(color: PdfColors.grey400, thickness: 0.8),
+          pw.SizedBox(height: 10),
+
+          // Financial Ledger Table ONLY
+          pw.TableHelper.fromTextArray(
+            headers: headers,
+            data: rows,
+            headerStyle: pw.TextStyle(
+              fontWeight: pw.FontWeight.bold,
+              fontSize: 8,
+              color: PdfColors.white,
+            ),
+            headerDecoration: const pw.BoxDecoration(color: PdfColors.indigo900),
+            cellStyle: const pw.TextStyle(fontSize: 8),
+            cellPadding: const pw.EdgeInsets.symmetric(horizontal: 5, vertical: 5),
+            oddRowDecoration: const pw.BoxDecoration(color: PdfColors.grey50),
+            cellAlignments: {
+              0: pw.Alignment.center,
+              1: pw.Alignment.centerLeft,
+              2: pw.Alignment.centerLeft,
+              3: pw.Alignment.centerLeft,
+              4: pw.Alignment.center,
+              for (int c = moneyStartCol; c < headers.length; c++)
+                c: pw.Alignment.centerRight,
+            },
+            headerAlignments: {
+              0: pw.Alignment.center,
+              4: pw.Alignment.center,
+              for (int c = moneyStartCol; c < headers.length; c++)
+                c: pw.Alignment.centerRight,
+            },
+          ),
+          pw.SizedBox(height: 10),
+          pw.Align(
+            alignment: pw.Alignment.centerRight,
+            child: pw.Text(
+              'TOTAL BALANCE: Rs. ${money.format(balance)}',
+              style: pw.TextStyle(
+                fontSize: 10.5,
+                fontWeight: pw.FontWeight.bold,
+                color: balance > 0 ? PdfColors.red800 : PdfColors.green800,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    return pdf.save();
+  }
+
   /// Generate Project Financial Ledger PDF report
   static Future<Uint8List> generateProjectLedgerPdf({
     required dynamic project,

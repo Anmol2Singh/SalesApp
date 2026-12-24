@@ -129,66 +129,111 @@ class _PmDailyTransactionsScreenState extends ConsumerState<PmDailyTransactionsS
         body: SafeArea(
         child: Column(
           children: [
-            // Top Nav Header
-            Container(
-              decoration: BoxDecoration(
-                color: pm.card,
-                border: Border(bottom: BorderSide(color: pm.border)),
-              ),
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              child: Row(
-                children: [
-                  if (context.canPop()) ...[
-                    IconButton(
-                      icon: const Icon(LucideIcons.arrowLeft, size: 20),
-                      onPressed: () => context.pop(),
-                    ),
-                    const SizedBox(width: 8),
-                  ],
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+            // Top Nav Header (responsive for mobile & desktop)
+            LayoutBuilder(
+              builder: (context, headerConstraints) {
+                final isCompact = headerConstraints.maxWidth < 560;
+                return Container(
+                  decoration: BoxDecoration(
+                    color: pm.card,
+                    border: Border(bottom: BorderSide(color: pm.border)),
+                  ),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: isCompact ? 12 : 16,
+                    vertical: isCompact ? 10 : 12,
+                  ),
+                  child: Row(
                     children: [
-                      Text(
-                        'Daily Transactions',
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                          color: pm.foreground,
+                      if (context.canPop()) ...[
+                        IconButton(
+                          icon: const Icon(LucideIcons.arrowLeft, size: 20),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => context.pop(),
+                        ),
+                        const SizedBox(width: 4),
+                      ],
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Daily Transactions',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: isCompact ? 16 : 18,
+                                fontWeight: FontWeight.bold,
+                                color: pm.foreground,
+                              ),
+                            ),
+                            Text(
+                              'Day-Book & Cashflow Register',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  fontSize: isCompact ? 11 : 12,
+                                  color: pm.mutedForeground),
+                            ),
+                          ],
                         ),
                       ),
-                      Text(
-                        'Day-Book & Cashflow Register',
-                        style: TextStyle(fontSize: 12, color: pm.mutedForeground),
-                      ),
+                      const SizedBox(width: 8),
+                      if (isCompact) ...[
+                        IconButton.outlined(
+                          onPressed: _openReportDialog,
+                          tooltip: 'Report',
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(LucideIcons.fileBarChart2, size: 18),
+                          style: IconButton.styleFrom(
+                            side: BorderSide(color: pm.border),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        PmButton(
+                          size: PmButtonSize.sm,
+                          onPressed: () => _openTransactionDialog(),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(LucideIcons.plus, size: 14),
+                              SizedBox(width: 4),
+                              Text('Add'),
+                            ],
+                          ),
+                        ),
+                      ] else ...[
+                        PmButton(
+                          variant: PmButtonVariant.outline,
+                          onPressed: _openReportDialog,
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(LucideIcons.fileBarChart2, size: 14),
+                              SizedBox(width: 6),
+                              Text('Report'),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        PmButton(
+                          onPressed: () => _openTransactionDialog(),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(LucideIcons.plus, size: 14),
+                              SizedBox(width: 6),
+                              Text('Add Entry'),
+                            ],
+                          ),
+                        ),
+                      ],
                     ],
                   ),
-                  const Spacer(),
-                  PmButton(
-                    variant: PmButtonVariant.outline,
-                    onPressed: _openReportDialog,
-                    child: const Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(LucideIcons.fileBarChart2, size: 14),
-                        SizedBox(width: 6),
-                        Text('Report'),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  PmButton(
-                    onPressed: () => _openTransactionDialog(),
-                    child: const Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(LucideIcons.plus, size: 14),
-                        SizedBox(width: 6),
-                        Text('Add Entry'),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
+                );
+              },
             ),
 
             Expanded(
@@ -253,25 +298,25 @@ class _PmDailyTransactionsScreenState extends ConsumerState<PmDailyTransactionsS
                             final isMobile = constraints.maxWidth < 750;
                             final cards = [
                               PmStatCard(
-                                title: 'Total Inflow (Credits)',
+                                title: isMobile ? 'Inflow' : 'Total Inflow (Credits)',
                                 value: _currencyFmt.format(totalCredit),
                                 icon: Icon(LucideIcons.arrowDownLeft, color: pm.success, size: 20),
                                 accentColor: pm.success,
                               ),
                               PmStatCard(
-                                title: 'Total Outflow (Debits)',
+                                title: isMobile ? 'Outflow' : 'Total Outflow (Debits)',
                                 value: _currencyFmt.format(totalDebit),
                                 icon: Icon(LucideIcons.arrowUpRight, color: pm.destructive, size: 20),
                                 accentColor: pm.destructive,
                               ),
                               PmStatCard(
-                                title: 'Net Cash Balance',
+                                title: isMobile ? 'Net Balance' : 'Net Cash Balance',
                                 value: _currencyFmt.format(netBalance),
                                 icon: Icon(LucideIcons.wallet, color: netBalance >= 0 ? pm.success : pm.destructive, size: 20),
                                 accentColor: netBalance >= 0 ? pm.success : pm.destructive,
                               ),
                               PmStatCard(
-                                title: 'Entries Count',
+                                title: isMobile ? 'Entries' : 'Entries Count',
                                 value: transactions.length.toString(),
                                 icon: Icon(LucideIcons.receipt, color: pm.primary, size: 20),
                                 accentColor: pm.primary,
@@ -342,51 +387,48 @@ class _PmDailyTransactionsScreenState extends ConsumerState<PmDailyTransactionsS
                               ),
                               const SizedBox(height: 12),
 
-                              // Search & Secondary Filter Chips
-                              Row(
-                                children: [
-                                  Expanded(
-                                    child: TextField(
-                                      controller: _searchController,
-                                      decoration: InputDecoration(
-                                        hintText: 'Search party, firm, transaction...',
-                                        hintStyle: TextStyle(color: pm.mutedForeground, fontSize: 13),
-                                        prefixIcon: Icon(LucideIcons.search, size: 16, color: pm.mutedForeground),
-                                        suffixIcon: _searchController.text.isNotEmpty
-                                            ? IconButton(
-                                                icon: Icon(LucideIcons.x, size: 16, color: pm.mutedForeground),
-                                                onPressed: () {
-                                                  _searchController.clear();
-                                                  ref
-                                                      .read(dailyTransactionsSearchQueryProvider
-                                                          .notifier)
-                                                      .state = '';
-                                                },
-                                              )
-                                            : null,
-                                        isDense: true,
-                                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                                        border: OutlineInputBorder(
-                                          borderRadius: BorderRadius.circular(8),
-                                          borderSide: BorderSide(color: pm.border),
-                                        ),
-                                        enabledBorder: OutlineInputBorder(
-                                          borderRadius: BorderRadius.circular(8),
-                                          borderSide: BorderSide(color: pm.border),
-                                        ),
+                              // Search & Secondary Filter Chips (responsive for mobile)
+                              LayoutBuilder(
+                                builder: (context, filterConstraints) {
+                                  final isMobileFilter = filterConstraints.maxWidth < 560;
+                                  final searchField = TextField(
+                                    controller: _searchController,
+                                    decoration: InputDecoration(
+                                      hintText: 'Search party, firm, transaction...',
+                                      hintStyle: TextStyle(color: pm.mutedForeground, fontSize: 13),
+                                      prefixIcon: Icon(LucideIcons.search, size: 16, color: pm.mutedForeground),
+                                      suffixIcon: _searchController.text.isNotEmpty
+                                          ? IconButton(
+                                              icon: Icon(LucideIcons.x, size: 16, color: pm.mutedForeground),
+                                              onPressed: () {
+                                                _searchController.clear();
+                                                ref
+                                                    .read(dailyTransactionsSearchQueryProvider
+                                                        .notifier)
+                                                    .state = '';
+                                              },
+                                            )
+                                          : null,
+                                      isDense: true,
+                                      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                      border: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(8),
+                                        borderSide: BorderSide(color: pm.border),
                                       ),
-                                      onChanged: (val) {
-                                        ref
-                                            .read(dailyTransactionsSearchQueryProvider
-                                                .notifier)
-                                            .state = val;
-                                      },
+                                      enabledBorder: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(8),
+                                        borderSide: BorderSide(color: pm.border),
+                                      ),
                                     ),
-                                  ),
-                                  const SizedBox(width: 8),
+                                    onChanged: (val) {
+                                      ref
+                                          .read(dailyTransactionsSearchQueryProvider
+                                              .notifier)
+                                          .state = val;
+                                    },
+                                  );
 
-                                  // Nature Dropdown (All, Sale, Purchase, Expense)
-                                  DropdownButtonHideUnderline(
+                                  final natureDropdown = DropdownButtonHideUnderline(
                                     child: Container(
                                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                                       decoration: BoxDecoration(
@@ -395,6 +437,7 @@ class _PmDailyTransactionsScreenState extends ConsumerState<PmDailyTransactionsS
                                       ),
                                       child: DropdownButton<String>(
                                         value: filter.entryNature,
+                                        isExpanded: isMobileFilter,
                                         isDense: true,
                                         items: const [
                                           DropdownMenuItem(value: 'ALL', child: Text('All Types', style: TextStyle(fontSize: 13))),
@@ -411,11 +454,9 @@ class _PmDailyTransactionsScreenState extends ConsumerState<PmDailyTransactionsS
                                         },
                                       ),
                                     ),
-                                  ),
-                                  const SizedBox(width: 8),
+                                  );
 
-                                  // Flow Dropdown (All, credit, debit)
-                                  DropdownButtonHideUnderline(
+                                  final flowDropdown = DropdownButtonHideUnderline(
                                     child: Container(
                                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                                       decoration: BoxDecoration(
@@ -424,6 +465,7 @@ class _PmDailyTransactionsScreenState extends ConsumerState<PmDailyTransactionsS
                                       ),
                                       child: DropdownButton<String>(
                                         value: filter.flowType,
+                                        isExpanded: isMobileFilter,
                                         isDense: true,
                                         items: const [
                                           DropdownMenuItem(value: 'ALL', child: Text('Flow: All', style: TextStyle(fontSize: 13))),
@@ -439,8 +481,34 @@ class _PmDailyTransactionsScreenState extends ConsumerState<PmDailyTransactionsS
                                         },
                                       ),
                                     ),
-                                  ),
-                                ],
+                                  );
+
+                                  if (isMobileFilter) {
+                                    return Column(
+                                      children: [
+                                        searchField,
+                                        const SizedBox(height: 8),
+                                        Row(
+                                          children: [
+                                            Expanded(child: natureDropdown),
+                                            const SizedBox(width: 8),
+                                            Expanded(child: flowDropdown),
+                                          ],
+                                        ),
+                                      ],
+                                    );
+                                  }
+
+                                  return Row(
+                                    children: [
+                                      Expanded(child: searchField),
+                                      const SizedBox(width: 8),
+                                      natureDropdown,
+                                      const SizedBox(width: 8),
+                                      flowDropdown,
+                                    ],
+                                  );
+                                },
                               ),
                             ],
                           ),
@@ -526,39 +594,73 @@ class _PmDailyTransactionsScreenState extends ConsumerState<PmDailyTransactionsS
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          tx.partyName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                            color: pm.foreground,
-                          ),
+                  LayoutBuilder(
+                    builder: (context, rowConstraints) {
+                      final isCompactCard = rowConstraints.maxWidth < 340;
+                      final amountText = Text(
+                        '${isCredit ? "+" : "-"} ${_currencyFmt.format(amount)}',
+                        style: TextStyle(
+                          fontSize: isCompactCard ? 14 : 15,
+                          fontWeight: FontWeight.bold,
+                          color: isCredit ? pm.success : pm.destructive,
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      PmBadge(
+                      );
+                      final badge = PmBadge(
                         label: tx.entryNature.displayName,
                         variant: tx.entryNature == PmEntryNature.sale
                             ? PmBadgeVariant.success
                             : tx.entryNature == PmEntryNature.purchase
                                 ? PmBadgeVariant.info
                                 : PmBadgeVariant.warning,
-                      ),
-                      const Spacer(),
-                      Text(
-                        '${isCredit ? "+" : "-"} ${_currencyFmt.format(amount)}',
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                          color: isCredit ? pm.success : pm.destructive,
-                        ),
-                      ),
-                    ],
+                      );
+
+                      if (isCompactCard) {
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              tx.partyName,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                color: pm.foreground,
+                              ),
+                            ),
+                            const SizedBox(height: 5),
+                            Row(
+                              children: [
+                                badge,
+                                const Spacer(),
+                                amountText,
+                              ],
+                            ),
+                          ],
+                        );
+                      }
+
+                      return Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              tx.partyName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                color: pm.foreground,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          badge,
+                          const Spacer(),
+                          amountText,
+                        ],
+                      );
+                    },
                   ),
                   const SizedBox(height: 4),
 
@@ -795,21 +897,35 @@ class _DailyTransactionDialogState extends ConsumerState<_DailyTransactionDialog
         'remark': _remarkController.text.trim().isEmpty ? null : _remarkController.text.trim(),
       };
 
+      String? syncedLedgerNote;
       if (widget.editing != null) {
         await repo.updateTransaction(widget.editing!.id, data);
       } else {
         await repo.createTransaction(data);
+        if (amount > 0 && _partyController.text.trim().isNotEmpty) {
+          syncedLedgerNote = await _syncToProjectManagerLedger(
+            companyId: company.id,
+            partyName: _partyController.text.trim(),
+            date: _date,
+            paymentMode: _paymentMode,
+            transactionName: _txNameController.text.trim(),
+            remark: _remarkController.text.trim(),
+            amount: amount,
+            nature: _nature,
+          );
+        }
       }
 
       ref.invalidate(pmDailyTransactionsListProvider);
       if (mounted) {
         Navigator.pop(context);
+        final baseMsg = widget.editing != null
+            ? 'Transaction updated successfully.'
+            : 'Transaction added successfully.';
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              widget.editing != null
-                  ? 'Transaction updated successfully.'
-                  : 'Transaction added successfully.',
+              syncedLedgerNote != null ? '$baseMsg $syncedLedgerNote' : baseMsg,
             ),
           ),
         );
@@ -823,6 +939,126 @@ class _DailyTransactionDialogState extends ConsumerState<_DailyTransactionDialog
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+  }
+
+  /// Automatically appends a matching Financial Ledger row when a daily
+  /// transaction party exists in Project Manager (Sales or Purchase).
+  Future<String?> _syncToProjectManagerLedger({
+    required String companyId,
+    required String partyName,
+    required DateTime date,
+    required String paymentMode,
+    required String transactionName,
+    required String remark,
+    required double amount,
+    required PmEntryNature nature,
+  }) async {
+    try {
+      final supabase = ref.read(supabaseClientProvider);
+      final ledgerRepo = ref.read(pmLedgerRepositoryProvider);
+      final targetNorm = partyName.trim().toLowerCase();
+      final dateStr = date.toIso8601String().split('T').first;
+      final particulars = remark.isNotEmpty
+          ? (transactionName.isNotEmpty ? '$transactionName - $remark' : remark)
+          : (transactionName.isNotEmpty ? transactionName : 'Daily Transaction');
+
+      Future<bool> trySyncPurchase() async {
+        final vendRes = await supabase
+            .from('pm_purchases')
+            .select('id, site_name, party_print_name')
+            .eq('company_id', companyId);
+
+        String? matchedId;
+        for (final v in (vendRes as List)) {
+          final site = (v['site_name'] as String? ?? '').trim().toLowerCase();
+          final printName = (v['party_print_name'] as String? ?? '').trim().toLowerCase();
+          if (site == targetNorm || (printName.isNotEmpty && printName == targetNorm)) {
+            matchedId = v['id'] as String?;
+            break;
+          }
+        }
+        if (matchedId == null) return false;
+
+        final existing = await ledgerRepo.getLedgerEntries(matchedId, isPurchase: true);
+        final nextSr = existing.isEmpty
+            ? 1
+            : existing.map((e) => e.srNo).reduce((a, b) => a > b ? a : b) + 1;
+
+        await ledgerRepo.addLedgerEntry({
+          'purchase_id': matchedId,
+          'sr_no': nextSr,
+          'date': dateStr,
+          'payment_type': paymentMode,
+          'particulars': particulars,
+          'bill_received': false,
+          'payment_bill': true,
+          'quotation_value': 0.0,
+          'payment_paid': amount,
+        }, isPurchase: true);
+
+        await ref.read(pmPurchasesRepositoryProvider).syncPurchaseTotals(matchedId);
+        ref.invalidate(pmLedgerEntriesProvider((id: matchedId, isPurchase: true)));
+        ref.invalidate(pmPurchaseDetailProvider(matchedId));
+        ref.invalidate(pmPurchasesListProvider);
+        return true;
+      }
+
+      Future<bool> trySyncSales() async {
+        final projRes = await supabase
+            .from('pm_projects')
+            .select('id, site_name, customer:customers(customer_name, company_name)')
+            .eq('company_id', companyId);
+
+        String? matchedId;
+        for (final p in (projRes as List)) {
+          final site = (p['site_name'] as String? ?? '').trim().toLowerCase();
+          final cust = p['customer'] as Map<String, dynamic>?;
+          final custName = (cust?['customer_name'] as String? ?? '').trim().toLowerCase();
+          final compName = (cust?['company_name'] as String? ?? '').trim().toLowerCase();
+          if (site == targetNorm ||
+              (custName.isNotEmpty && custName == targetNorm) ||
+              (compName.isNotEmpty && compName == targetNorm)) {
+            matchedId = p['id'] as String?;
+            break;
+          }
+        }
+        if (matchedId == null) return false;
+
+        final existing = await ledgerRepo.getLedgerEntries(matchedId, isPurchase: false);
+        final nextSr = existing.isEmpty
+            ? 1
+            : existing.map((e) => e.srNo).reduce((a, b) => a > b ? a : b) + 1;
+
+        await ledgerRepo.addLedgerEntry({
+          'project_id': matchedId,
+          'sr_no': nextSr,
+          'date': dateStr,
+          'payment_type': paymentMode,
+          'particulars': particulars,
+          'bill_submitted': false,
+          'payment_receipt': true,
+          'order_value': 0.0,
+          'payment_received': amount,
+        }, isPurchase: false);
+
+        await ref.read(pmProjectsRepositoryProvider).syncProjectTotals(matchedId);
+        ref.invalidate(pmLedgerEntriesProvider((id: matchedId, isPurchase: false)));
+        ref.invalidate(pmProjectDetailProvider(matchedId));
+        ref.invalidate(pmProjectsListProvider);
+        return true;
+      }
+
+      if (nature == PmEntryNature.purchase) {
+        if (await trySyncPurchase()) return 'Added to Purchase Ledger.';
+        if (await trySyncSales()) return 'Added to Sales Ledger.';
+      } else {
+        if (await trySyncSales()) return 'Added to Sales Ledger.';
+        if (await trySyncPurchase()) return 'Added to Purchase Ledger.';
+      }
+    } catch (e) {
+      debugPrint('Auto-sync to PM ledger failed: $e');
+    }
+    return null;
   }
 
   @override

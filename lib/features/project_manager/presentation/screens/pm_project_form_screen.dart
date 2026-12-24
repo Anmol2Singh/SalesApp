@@ -209,6 +209,7 @@ class _PmProjectFormScreenState extends ConsumerState<PmProjectFormScreen> {
     try {
       PmPurchase? selectedVendor;
       if (widget.isPurchase) {
+        final quotationVal = double.tryParse(_orderValueCtrl.text) ?? 0.0;
         final data = {
           'id_no': _idNo ?? 1001,
           'order_type': _orderType,
@@ -217,17 +218,47 @@ class _PmProjectFormScreenState extends ConsumerState<PmProjectFormScreen> {
           'address': _addressCtrl.text.trim(),
           'firm_name': _firmNameCtrl.text.trim(),
           'party_print_name': _partyPrintNameCtrl.text.trim(),
-          'quotation_value': double.tryParse(_orderValueCtrl.text) ?? 0.0,
+          'quotation_value': quotationVal,
           'company_id': targetCompanyId,
           'created_at': _customerSinceDate.toIso8601String(),
         };
 
         if (widget.editId != null) {
           await ref.read(pmPurchasesRepositoryProvider).updatePurchase(widget.editId!, data);
+          ref.invalidate(pmPurchaseDetailProvider(widget.editId!));
+          ref.invalidate(pmLedgerEntriesProvider((id: widget.editId!, isPurchase: true)));
         } else {
           selectedVendor = widget.selectVendor
               ? await ref.read(pmPurchasesRepositoryProvider).findOrCreateVendor(data)
               : await ref.read(pmPurchasesRepositoryProvider).createPurchase(data);
+
+          // Automatically add initial Quotation Value row in Financial Ledger when > 0
+          if (quotationVal > 0) {
+            final ledgerRepo = ref.read(pmLedgerRepositoryProvider);
+            final existingEntries = await ledgerRepo.getLedgerEntries(
+              selectedVendor.id,
+              isPurchase: true,
+            );
+            if (existingEntries.isEmpty) {
+              await ledgerRepo.addLedgerEntry({
+                'purchase_id': selectedVendor.id,
+                'sr_no': 1,
+                'date': _customerSinceDate.toIso8601String().split('T').first,
+                'payment_type': 'Settlement',
+                'particulars': 'Quotation Value',
+                'bill_received': false,
+                'payment_bill': false,
+                'quotation_value': quotationVal,
+                'payment_paid': 0.0,
+              }, isPurchase: true);
+              await ref
+                  .read(pmPurchasesRepositoryProvider)
+                  .syncPurchaseTotals(selectedVendor.id);
+              ref.invalidate(pmLedgerEntriesProvider(
+                  (id: selectedVendor.id, isPurchase: true)));
+            }
+          }
+          ref.invalidate(pmPurchaseDetailProvider(selectedVendor.id));
         }
         ref.invalidate(pmPurchasesListProvider);
       } else {
@@ -256,6 +287,8 @@ class _PmProjectFormScreenState extends ConsumerState<PmProjectFormScreen> {
 
         if (widget.editId != null) {
           await ref.read(pmProjectsRepositoryProvider).updateProject(widget.editId!, data);
+          ref.invalidate(pmProjectDetailProvider(widget.editId!));
+          ref.invalidate(pmLedgerEntriesProvider((id: widget.editId!, isPurchase: false)));
         } else {
           await ref.read(pmProjectsRepositoryProvider).createProject(data);
         }

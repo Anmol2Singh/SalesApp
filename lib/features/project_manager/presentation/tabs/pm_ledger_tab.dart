@@ -327,6 +327,67 @@ class _PmLedgerTabState extends ConsumerState<PmLedgerTab> {
                     ),
                   ),
                 ),
+                // Minimal Financial Ledger PDF (only party name + finance table)
+                InkWell(
+                  onTap: () async {
+                    try {
+                      final partyName = (widget.project.siteName as String?)
+                                  ?.trim()
+                                  .isNotEmpty ==
+                              true
+                          ? (widget.project.siteName as String).trim()
+                          : (widget.isPurchase ? 'Vendor' : 'Customer');
+                      final pdfBytes =
+                          await PmPdfService.generateFinancialLedgerOnlyPdf(
+                        partyName: partyName,
+                        entries: entries,
+                        isPurchase: widget.isPurchase,
+                      );
+                      if (context.mounted) {
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (context) => PdfPreviewScreen(
+                              pdfBytes: pdfBytes,
+                              fileName:
+                                  'Financial_Ledger_$partyName.pdf',
+                            ),
+                          ),
+                        );
+                      }
+                    } catch (err) {
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                              content: Text(
+                                  'Failed to generate Financial Ledger PDF: $err')),
+                        );
+                      }
+                    }
+                  },
+                  borderRadius: BorderRadius.circular(9999),
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEFF6FF),
+                      borderRadius: BorderRadius.circular(9999),
+                      border: Border.all(color: const Color(0xFFBFDBFE)),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(LucideIcons.fileText,
+                            size: 14, color: Color(0xFF005CE6)),
+                        SizedBox(width: 6),
+                        Text('Financial Ledger',
+                            style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF005CE6))),
+                      ],
+                    ),
+                  ),
+                ),
                 // Export Excel
                 InkWell(
                   onTap: () {
