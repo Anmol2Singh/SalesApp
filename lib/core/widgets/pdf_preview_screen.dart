@@ -7,6 +7,7 @@ import 'package:share_plus/share_plus.dart';
 import '../theme/app_theme.dart';
 import '../utils/file_folder_helper.dart';
 import 'zoomable_pdf_viewer.dart';
+import 'pdf_loading_dialog.dart';
 
 class PdfPreviewScreen extends StatefulWidget {
   final Uint8List pdfBytes;
@@ -220,6 +221,12 @@ class _PdfPreviewScreenState extends State<PdfPreviewScreen> {
                     canDebug: false,
                     previewPageMargin: EdgeInsets.zero,
                     padding: EdgeInsets.zero,
+                    loadingWidget: const Center(
+                      child: PdfLoadingDialog(
+                        title: 'Preparing PDF Preview',
+                        subtitle: 'Rendering document pages...',
+                      ),
+                    ),
                   ),
                 ),
               ),

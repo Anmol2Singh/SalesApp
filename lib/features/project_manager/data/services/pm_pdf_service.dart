@@ -314,6 +314,7 @@ class PmPdfService {
     required List<PmLedgerEntry> entries,
     required String companyName,
     required bool isPurchase,
+    bool financialLedgerOnly = false,
     List<PmPaymentTerm> paymentTerms = const [],
     List<PmExpense> expenses = const [],
     List<PmCallingRecord> callingRecords = const [],
@@ -358,8 +359,7 @@ class PmPdfService {
       'Bill',
       'Ref No',
       'Inv No',
-      'Sales M',
-      'M Out',
+      if (!financialLedgerOnly) ...['Sales M', 'M Out'],
       'Order Val',
       'Extra Wrk',
       isPurchase ? 'Paid' : 'Received',
@@ -511,33 +511,37 @@ class PmPdfService {
             entries: entries,
             headers: tableHeaders,
             isPurchase: isPurchase,
+            hideSalesMAndMOut: financialLedgerOnly,
             totSalesM: totSalesM,
             totMOut: totMOut,
             totOrderVal: totOrderVal,
             totExtraWrk: totExtraWrk,
             totReceived: totReceived,
           ),
-          pw.SizedBox(height: 12),
 
-          // 4. Section 2: Payment Terms Breakdown
-          if (!isPurchase && paymentTerms.isNotEmpty) ...[
-            _buildPaymentTermsSection(paymentTerms),
+          if (!financialLedgerOnly) ...[
             pw.SizedBox(height: 12),
-          ],
 
-          // 5. Section 3: Project Expenses & Call Records
-          _buildExpensesAndCallRecordsSection(expenses, callingRecords),
-          pw.SizedBox(height: 12),
+            // 4. Section 2: Payment Terms Breakdown
+            if (!isPurchase && paymentTerms.isNotEmpty) ...[
+              _buildPaymentTermsSection(paymentTerms),
+              pw.SizedBox(height: 12),
+            ],
 
-          // 6. Section 4: Checklist Scope Breakdown
-          if (!isPurchase && checklistItems.isNotEmpty) ...[
-            _buildChecklistSection(checklistItems, project.orderType?.toString() ?? ''),
+            // 5. Section 3: Project Expenses & Call Records
+            _buildExpensesAndCallRecordsSection(expenses, callingRecords),
             pw.SizedBox(height: 12),
-          ],
 
-          // 7. Section 5: Latest Work Remark
-          if (!isPurchase)
-            _buildWorkRemarksSection(workRemarks, project),
+            // 6. Section 4: Checklist Scope Breakdown
+            if (!isPurchase && checklistItems.isNotEmpty) ...[
+              _buildChecklistSection(checklistItems, project.orderType?.toString() ?? ''),
+              pw.SizedBox(height: 12),
+            ],
+
+            // 7. Section 5: Latest Work Remark
+            if (!isPurchase)
+              _buildWorkRemarksSection(workRemarks, project),
+          ],
         ],
       ),
     );
@@ -730,6 +734,7 @@ class PmPdfService {
     required List<PmLedgerEntry> entries,
     required List<String> headers,
     required bool isPurchase,
+    bool hideSalesMAndMOut = false,
     required double totSalesM,
     required double totMOut,
     required double totOrderVal,
@@ -754,20 +759,33 @@ class PmPdfService {
 
     return pw.Table(
       border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.5),
-      columnWidths: const {
-        0: pw.FixedColumnWidth(18),  // Sr
-        1: pw.FixedColumnWidth(48),  // Date
-        2: pw.FixedColumnWidth(36),  // Type
-        3: pw.FlexColumnWidth(2.4),  // Particulars
-        4: pw.FixedColumnWidth(24),  // Bill
-        5: pw.FixedColumnWidth(34),  // Ref No
-        6: pw.FixedColumnWidth(34),  // Inv No
-        7: pw.FixedColumnWidth(40),  // Sales M
-        8: pw.FixedColumnWidth(40),  // M Out
-        9: pw.FixedColumnWidth(48),  // Order Val
-        10: pw.FixedColumnWidth(44), // Extra Wrk
-        11: pw.FixedColumnWidth(48), // Received / Paid
-      },
+      columnWidths: hideSalesMAndMOut
+          ? const {
+              0: pw.FixedColumnWidth(20),  // Sr
+              1: pw.FixedColumnWidth(54),  // Date
+              2: pw.FixedColumnWidth(46),  // Type
+              3: pw.FlexColumnWidth(2.6),  // Particulars
+              4: pw.FixedColumnWidth(26),  // Bill
+              5: pw.FixedColumnWidth(42),  // Ref No
+              6: pw.FixedColumnWidth(42),  // Inv No
+              7: pw.FixedColumnWidth(56),  // Order Val
+              8: pw.FixedColumnWidth(52),  // Extra Wrk
+              9: pw.FixedColumnWidth(56),  // Received / Paid
+            }
+          : const {
+              0: pw.FixedColumnWidth(18),  // Sr
+              1: pw.FixedColumnWidth(48),  // Date
+              2: pw.FixedColumnWidth(36),  // Type
+              3: pw.FlexColumnWidth(2.4),  // Particulars
+              4: pw.FixedColumnWidth(24),  // Bill
+              5: pw.FixedColumnWidth(34),  // Ref No
+              6: pw.FixedColumnWidth(34),  // Inv No
+              7: pw.FixedColumnWidth(40),  // Sales M
+              8: pw.FixedColumnWidth(40),  // M Out
+              9: pw.FixedColumnWidth(48),  // Order Val
+              10: pw.FixedColumnWidth(44), // Extra Wrk
+              11: pw.FixedColumnWidth(48), // Received / Paid
+            },
       children: [
         // Header Row
         pw.TableRow(
@@ -780,8 +798,10 @@ class PmPdfService {
             _th('Bill', pw.Alignment.center),
             _th('Ref No', pw.Alignment.center),
             _th('Inv No', pw.Alignment.center),
-            _th('Sales M', pw.Alignment.centerRight),
-            _th('M Out', pw.Alignment.centerRight),
+            if (!hideSalesMAndMOut) ...[
+              _th('Sales M', pw.Alignment.centerRight),
+              _th('M Out', pw.Alignment.centerRight),
+            ],
             _th('Order Val', pw.Alignment.centerRight),
             _th('Extra Wrk', pw.Alignment.centerRight),
             _th(isPurchase ? 'Paid' : 'Received', pw.Alignment.centerRight),
@@ -816,8 +836,10 @@ class PmPdfService {
               _tc(billText, pw.Alignment.center),
               _tc(refText, pw.Alignment.center),
               _tc(invText, pw.Alignment.center),
-              _tc(e.salesMValue > 0 ? _currencyFormat.format(e.salesMValue) : '-', pw.Alignment.centerRight),
-              _tc(e.mOutwardValue > 0 ? _currencyFormat.format(e.mOutwardValue) : '-', pw.Alignment.centerRight),
+              if (!hideSalesMAndMOut) ...[
+                _tc(e.salesMValue > 0 ? _currencyFormat.format(e.salesMValue) : '-', pw.Alignment.centerRight),
+                _tc(e.mOutwardValue > 0 ? _currencyFormat.format(e.mOutwardValue) : '-', pw.Alignment.centerRight),
+              ],
               _tc(e.orderValue > 0 ? _currencyFormat.format(e.orderValue) : '-', pw.Alignment.centerRight),
               _tc(e.extraWorkValue > 0 ? _currencyFormat.format(e.extraWorkValue) : '-', pw.Alignment.centerRight),
               _tc(e.paymentReceived > 0 ? _currencyFormat.format(e.paymentReceived) : '-', pw.Alignment.centerRight),
@@ -835,8 +857,10 @@ class PmPdfService {
             _tc('', pw.Alignment.center),
             _tc('', pw.Alignment.center),
             _tc('', pw.Alignment.center),
-            _tc(totSalesM > 0 ? 'Rs. ${_currencyFormat.format(totSalesM)}' : '-', pw.Alignment.centerRight, isBold: true),
-            _tc(totMOut > 0 ? 'Rs. ${_currencyFormat.format(totMOut)}' : '-', pw.Alignment.centerRight, isBold: true),
+            if (!hideSalesMAndMOut) ...[
+              _tc(totSalesM > 0 ? 'Rs. ${_currencyFormat.format(totSalesM)}' : '-', pw.Alignment.centerRight, isBold: true),
+              _tc(totMOut > 0 ? 'Rs. ${_currencyFormat.format(totMOut)}' : '-', pw.Alignment.centerRight, isBold: true),
+            ],
             _tc('Rs. ${_currencyFormat.format(totOrderVal)}', pw.Alignment.centerRight, isBold: true),
             _tc('Rs. ${_currencyFormat.format(totExtraWrk)}', pw.Alignment.centerRight, isBold: true),
             _tc('Rs. ${_currencyFormat.format(totReceived)}', pw.Alignment.centerRight, isBold: true),

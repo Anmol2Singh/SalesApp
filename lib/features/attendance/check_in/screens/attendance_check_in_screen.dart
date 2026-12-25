@@ -44,7 +44,10 @@ class AttendanceCheckInScreen extends ConsumerWidget {
           .timeout(const Duration(seconds: 30));
       if (!context.mounted) return;
       final issue = AttendanceLocationService.validate(
-          position, home.office!.geofenceRadiusMeters);
+        position,
+        home.office?.geofenceRadiusMeters ?? 150,
+        allowAnywhere: home.allowAnywhere,
+      );
       if (issue != null) throw StateError(issue);
       if (ref.read(currentProfileProvider)?.id != home.employee.id ||
           ref.read(attendanceHomeProvider).valueOrNull != home) {

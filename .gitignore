@@ -121,3 +121,5 @@ google-services.json
 
 release.bat
 release.ps1
+
+config.json

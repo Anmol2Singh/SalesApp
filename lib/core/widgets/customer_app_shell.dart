@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../features/customer_app/core/theme/app_theme.dart';
 import '../../features/customer_app/data/providers/app_providers.dart';
+import '../../features/customer_app/data/providers/admin_impersonation_provider.dart';
 import '../providers/realtime_provider.dart';
 import 'package:flutter/services.dart';
 
@@ -153,9 +154,90 @@ class _CustomerAppShellState extends ConsumerState<CustomerAppShell> {
     );
   }
 
+  Future<void> _exitAdminPreview() async {
+    final returnRoute = await exitAdminCustomerView(ref);
+    ref.invalidate(userProfileProvider);
+    ref.invalidate(productsProvider);
+    ref.invalidate(serviceRequestsProvider);
+    ref.invalidate(invoicesProvider);
+    ref.invalidate(supportTicketsProvider);
+    ref.invalidate(activityLogsProvider);
+    if (!mounted) return;
+    context.go(returnRoute);
+  }
+
+  Widget _buildAdminPreviewBanner(ImpersonatedCustomer session) {
+    final isReadOnly = session.isReadOnly;
+    final bgColor =
+        isReadOnly ? const Color(0xFFD97706) : const Color(0xFF4338CA);
+    return Material(
+      color: bgColor,
+      elevation: 2,
+      child: SafeArea(
+        bottom: false,
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+          child: Row(
+            children: [
+              Icon(
+                isReadOnly
+                    ? Icons.visibility_outlined
+                    : Icons.admin_panel_settings_outlined,
+                color: Colors.white,
+                size: 16,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  isReadOnly
+                      ? 'Viewing as ${session.name} • Read-Only (Admin)'
+                      : 'Viewing as ${session.name} • Full Actions (Super Admin)',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              TextButton.icon(
+                onPressed: _exitAdminPreview,
+                icon: const Icon(Icons.logout_rounded,
+                    size: 14, color: Colors.white),
+                label: const Text(
+                  'Exit',
+                  style: TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white,
+                  ),
+                ),
+                style: TextButton.styleFrom(
+                  backgroundColor: Colors.white.withValues(alpha: 0.2),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  minimumSize: const Size(0, 28),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     ref.watch(realtimeSubscriptionProvider);
+    final impersonated = ref.watch(adminImpersonationProvider);
     final int selectedIndex = _getSelectedIndex(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
@@ -179,6 +261,11 @@ class _CustomerAppShellState extends ConsumerState<CustomerAppShell> {
         final currentIdx = _getSelectedIndex(context);
         if (currentIdx != 0) {
           context.go('/customer/dashboard');
+          return;
+        }
+
+        if (impersonated != null) {
+          await _exitAdminPreview();
           return;
         }
         
@@ -210,33 +297,42 @@ class _CustomerAppShellState extends ConsumerState<CustomerAppShell> {
       },
       child: Scaffold(
         backgroundColor: scaffoldBg,
-        body: isDesktop
-            ? Row(
-                children: [
-                  _buildNavRail(context, selectedIndex, hasActiveComplaints),
-                  VerticalDivider(thickness: 1, width: 1, color: borderCol),
-                  Expanded(child: widget.child),
-                ],
-              )
-            : Builder(
-                builder: (context) {
-                  final mq = MediaQuery.of(context);
-                  final bottomInset = mq.viewPadding.bottom;
-                  final topOfNavBar =
-                      69.0 + (bottomInset > 0 ? bottomInset + 4 : 12);
-                  return MediaQuery(
-                    data: mq.copyWith(
-                      padding: mq.padding.copyWith(
-                        bottom: topOfNavBar + 8,
-                      ),
-                      viewPadding: mq.viewPadding.copyWith(
-                        bottom: topOfNavBar + 8,
-                      ),
+        body: Column(
+          children: [
+            if (impersonated != null) _buildAdminPreviewBanner(impersonated),
+            Expanded(
+              child: isDesktop
+                  ? Row(
+                      children: [
+                        _buildNavRail(context, selectedIndex, hasActiveComplaints),
+                        VerticalDivider(thickness: 1, width: 1, color: borderCol),
+                        Expanded(child: widget.child),
+                      ],
+                    )
+                  : Builder(
+                      builder: (context) {
+                        final mq = MediaQuery.of(context);
+                        final bottomInset = mq.viewPadding.bottom;
+                        final topOfNavBar =
+                            69.0 + (bottomInset > 0 ? bottomInset + 4 : 12);
+                        return MediaQuery(
+                          data: mq.copyWith(
+                            padding: mq.padding.copyWith(
+                              top: impersonated != null ? 0 : mq.padding.top,
+                              bottom: topOfNavBar + 8,
+                            ),
+                            viewPadding: mq.viewPadding.copyWith(
+                              top: impersonated != null ? 0 : mq.viewPadding.top,
+                              bottom: topOfNavBar + 8,
+                            ),
+                          ),
+                          child: widget.child,
+                        );
+                      },
                     ),
-                    child: widget.child,
-                  );
-                },
-              ),
+            ),
+          ],
+        ),
         bottomNavigationBar: isDesktop ? null : Builder(
           builder: (context) {
             final bottomInset = MediaQuery.of(context).padding.bottom;

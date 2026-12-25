@@ -20,6 +20,7 @@ import '../../../core/widgets/breadcrumbs.dart';
 import '../../../core/services/record_edit_permissions.dart';
 import '../../daily_tasks/widgets/customer_tasks_sheet.dart';
 import '../../project_manager/providers/pm_providers.dart';
+import '../../customer_app/data/providers/admin_impersonation_provider.dart';
 import '../services/customer_documents_service.dart';
 import 'customer_documents_screen.dart';
 import 'create_customer_screen.dart';
@@ -120,6 +121,58 @@ class CustomerDetailScreen extends ConsumerWidget {
         },
       ),
       actions: [
+        if (profile?.isAdminOrSuperAdmin == true) ...[
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: Tooltip(
+              message: profile!.isSuperAdmin
+                  ? 'Open Customer Portal (Full Actions)'
+                  : 'Open Customer Portal (Read-Only)',
+              child: TextButton.icon(
+                onPressed: () async {
+                  await startAdminCustomerView(
+                    ref: ref,
+                    adminProfile: profile,
+                    customerId: customer.id,
+                    customerName: customer.customerName,
+                    phone: customer.phone,
+                    email: customer.email,
+                    returnRoute: AppRoutes.customerDetailPath(customer.id),
+                  );
+                  if (context.mounted) {
+                    context.go('/customer/dashboard');
+                  }
+                },
+                icon: Icon(
+                  profile.isSuperAdmin
+                      ? Icons.admin_panel_settings_outlined
+                      : Icons.visibility_outlined,
+                  color: Colors.white,
+                  size: 16,
+                ),
+                label: Text(
+                  profile.isSuperAdmin ? 'Login as' : 'View as',
+                  style: const TextStyle(
+                    fontFamily: 'Inter',
+                    fontWeight: FontWeight.bold,
+                    fontSize: 12.5,
+                    color: Colors.white,
+                  ),
+                ),
+                style: TextButton.styleFrom(
+                  backgroundColor: profile.isSuperAdmin
+                      ? const Color(0xFF4338CA)
+                      : const Color(0xFFD97706),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16)),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+        ],
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 10),
           child: TextButton.icon(

@@ -371,7 +371,7 @@ class PurchaseQueueScreen extends ConsumerWidget {
                           ),
                           SizedBox(height: 8),
                           Text(
-                            'All material requisitions have been completed.',
+                            'All purchase orders have been completed.',
                             style: TextStyle(
                               fontFamily: 'Inter',
                               color: AppColors.textSecondary,

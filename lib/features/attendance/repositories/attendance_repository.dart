@@ -27,6 +27,7 @@ class AttendanceHome {
   final DateTime? breakStart;
   final int breakSeconds;
   final List<Json> requests;
+  final bool allowAnywhere;
   AttendanceHome.fromJson(Json data)
       : employee = AttendanceEmployeeProfile.fromJson(data['employee']),
         day = DateTime.parse(data['day']),
@@ -43,8 +44,10 @@ class AttendanceHome {
         breakStart =
             DateTime.tryParse(data['record']?['break_started_at'] ?? ''),
         breakSeconds = data['record']?['break_seconds'] ?? 0,
-        requests = mapRows(data['corrections'] ?? []);
-  bool get ready => employee.isActive && office != null && shift != null;
+        requests = mapRows(data['corrections'] ?? []),
+        allowAnywhere = data['allow_anywhere'] == true;
+  bool get ready =>
+      employee.isActive && (office != null || allowAnywhere) && shift != null;
   bool get admin => employee.attendanceRole == AttendanceRole.admin;
   bool get team => admin || employee.attendanceRole == AttendanceRole.manager;
   bool get working => record?.isCheckedIn == true;
@@ -199,5 +202,32 @@ class AttendanceRepository {
       'p_out': end,
       'p_reason': reason
     });
+  }
+
+  // ── Teams Management (Admin) ─────────────────────────────────
+  Future<List<Json>> teamsList() async =>
+      mapRows(await _call('teams_list'));
+
+  Future<void> saveTeam(Json data) async {
+    await _call('team_save', {'p_data': data});
+  }
+
+  Future<void> deleteTeam(String teamId) async {
+    await _call('team_delete', {'p_id': teamId});
+  }
+
+  // ── Flexible Date-Range Admin Report (Individual or All Users) ─
+  Future<List<Json>> adminReport(
+    DateTime from,
+    DateTime to, {
+    String? employeeId,
+  }) async {
+    final rows = await _call('admin_report', {
+      'p_from': dayKey(from),
+      'p_to': dayKey(to),
+      if (employeeId != null && employeeId.isNotEmpty)
+        'p_employee_id': employeeId,
+    });
+    return mapRows(rows);
   }
 }

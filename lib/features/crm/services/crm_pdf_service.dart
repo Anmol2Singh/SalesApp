@@ -14,6 +14,143 @@ class CrmPdfService {
   static final _dateTimeFormat = DateFormat('dd/MM/yyyy hh:mm a');
   static final _currencyFormat = NumberFormat.currency(locale: 'en_IN', symbol: 'Rs. ', decimalDigits: 0);
 
+  static Future<Uint8List> generateProspectReportPdf({
+    required Prospect prospect,
+    required List<Communication> communications,
+  }) async {
+    final pdf = pw.Document();
+    final generatedByName = await PdfService.resolveCurrentUserName();
+    final resolvedConfig = await PdfService.resolveTemplateConfig(null);
+    final companyName =
+        resolvedConfig['company_name'] as String? ?? 'INSIYA SOLAR INDUSTRY';
+
+    pdf.addPage(
+      pw.MultiPage(
+        pageFormat: PdfPageFormat.a4,
+        margin: const pw.EdgeInsets.all(32),
+        header: (context) => pw.Container(
+          padding: const pw.EdgeInsets.only(bottom: 12),
+          decoration: const pw.BoxDecoration(
+            border: pw.Border(
+              bottom: pw.BorderSide(
+                  color: PdfColor.fromInt(0xFF1E3A5F), width: 1.5),
+            ),
+          ),
+          child: pw.Row(
+            mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+            children: [
+              pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.Text(
+                    companyName,
+                    style: pw.TextStyle(
+                      fontSize: 16,
+                      fontWeight: pw.FontWeight.bold,
+                      color: const PdfColor.fromInt(0xFF1E3A5F),
+                    ),
+                  ),
+                  pw.Text(
+                    'IZYHEAT CRM | Prospect Communication Log',
+                    style: const pw.TextStyle(
+                        fontSize: 9, color: PdfColors.grey700),
+                  ),
+                ],
+              ),
+              pw.Text(
+                'Generated on: ${_dateFormat.format(DateTime.now())}',
+                style:
+                    const pw.TextStyle(fontSize: 9, color: PdfColors.grey700),
+              ),
+            ],
+          ),
+        ),
+        build: (context) => [
+          pw.SizedBox(height: 12),
+          pw.Container(
+            padding: const pw.EdgeInsets.all(12),
+            decoration: pw.BoxDecoration(
+              color: PdfColors.grey100,
+              borderRadius: pw.BorderRadius.circular(6),
+            ),
+            child: pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                pw.Text(
+                  prospect.name,
+                  style: pw.TextStyle(
+                      fontSize: 14, fontWeight: pw.FontWeight.bold),
+                ),
+                pw.SizedBox(height: 4),
+                pw.Text(
+                  'Phone: ${prospect.phone ?? 'N/A'}   |   Email: ${prospect.email ?? 'N/A'}',
+                  style: const pw.TextStyle(fontSize: 9.5),
+                ),
+                if (prospect.address != null && prospect.address!.isNotEmpty)
+                  pw.Text(
+                    'Address: ${prospect.address}',
+                    style: const pw.TextStyle(fontSize: 9.5),
+                  ),
+              ],
+            ),
+          ),
+          pw.SizedBox(height: 16),
+          pw.Text(
+            'Communication History (${communications.length})',
+            style: pw.TextStyle(
+              fontSize: 12,
+              fontWeight: pw.FontWeight.bold,
+              color: const PdfColor.fromInt(0xFF1E3A5F),
+            ),
+          ),
+          pw.SizedBox(height: 8),
+          if (communications.isEmpty)
+            pw.Text(
+              'No communication logs recorded for this prospect yet.',
+              style:
+                  const pw.TextStyle(fontSize: 10, color: PdfColors.grey600),
+            )
+          else
+            pw.TableHelper.fromTextArray(
+              headerStyle: pw.TextStyle(
+                fontSize: 9,
+                fontWeight: pw.FontWeight.bold,
+                color: PdfColors.white,
+              ),
+              headerDecoration:
+                  const pw.BoxDecoration(color: PdfColor.fromInt(0xFF1E3A5F)),
+              cellStyle: const pw.TextStyle(fontSize: 9),
+              columnWidths: {
+                0: const pw.FixedColumnWidth(90),
+                1: const pw.FixedColumnWidth(65),
+                2: const pw.FlexColumnWidth(2.6),
+                3: const pw.FixedColumnWidth(90),
+              },
+              headers: ['Date & Time', 'Type', 'Summary', 'Logged By'],
+              data: communications
+                  .map((c) => [
+                        _dateTimeFormat.format(c.createdAt.toLocal()),
+                        c.type,
+                        c.summary,
+                        c.loggedByName ?? 'Staff',
+                      ])
+                  .toList(),
+            ),
+        ],
+        footer: (context) => pw.Container(
+          alignment: pw.Alignment.centerRight,
+          margin: const pw.EdgeInsets.only(top: 10),
+          child: pw.Text(
+            'Generated by $generatedByName  |  Page ${context.pageNumber} of ${context.pagesCount}',
+            style: const pw.TextStyle(fontSize: 8, color: PdfColors.grey600),
+          ),
+        ),
+      ),
+    );
+
+    return pdf.save();
+  }
+
   static Future<Uint8List> generateLeadReportPdf({
     required Lead lead,
     Prospect? prospect,

@@ -2,6 +2,7 @@ import '../../quotation_generator/services/qg_drafts_service.dart';
 import 'package:salesapp/core/widgets/data_refresh_button.dart';
 import '../../quotation_generator/services/qg_boom_barrier_drafts_service.dart';
 import '../../quotation/services/quotation_pdf_launcher.dart';
+import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -19,6 +20,7 @@ import '../../../core/models/factory_order.dart';
 import '../../../core/models/purchase_order.dart';
 import '../../../core/widgets/step_tracker.dart';
 import '../../../core/widgets/pdf_preview_screen.dart';
+import '../../../core/widgets/pdf_loading_dialog.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../providers/pipelines_provider.dart';
 import '../../../core/models/user_role.dart';
@@ -1398,6 +1400,53 @@ class _StepActionCard extends ConsumerWidget {
                             ),
                           ),
                         ),
+                      ] else if (step == PipelineStep.purchaseOrder &&
+                          pipeline.purchaseOrder != null) ...[
+                        () {
+                          int poCount = pipeline.purchaseOrder!.status !=
+                                  PurchaseOrderStatus.pending
+                              ? 1
+                              : 0;
+                          final notesStr = pipeline.notes ?? '';
+                          const prefix = '[EXTRA_POS:';
+                          const suffix = ':EXTRA_POS]';
+                          if (notesStr.contains(prefix)) {
+                            final s = notesStr.indexOf(prefix) + prefix.length;
+                            final e = notesStr.indexOf(suffix, s);
+                            if (e > s) {
+                              try {
+                                final decoded =
+                                    jsonDecode(notesStr.substring(s, e));
+                                if (decoded is List) {
+                                  poCount += decoded.whereType<Map>().length;
+                                }
+                              } catch (_) {}
+                            }
+                          }
+                          if (poCount <= 0) return const SizedBox.shrink();
+                          return Padding(
+                            padding: const EdgeInsets.only(left: 6),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 6, vertical: 1),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFDCFCE7),
+                                borderRadius: BorderRadius.circular(4),
+                                border:
+                                    Border.all(color: const Color(0xFF86EFAC)),
+                              ),
+                              child: Text(
+                                poCount > 1 ? '$poCount POs' : '1 PO',
+                                style: const TextStyle(
+                                  fontFamily: 'Inter',
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold,
+                                  color: Color(0xFF166534),
+                                ),
+                              ),
+                            ),
+                          );
+                        }(),
                       ],
                       if (step == PipelineStep.quotation &&
                           isQuotationPending) ...[
@@ -1913,46 +1962,153 @@ Future<void> _openStepPdf(
       return;
     }
 
-    // Always show vertical list with v1, v2, v3...
+    // Professional constrained dialog for both PC and mobile
     final chosen = await showDialog<int>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Select BOQ Version',
-            style: TextStyle(fontFamily: 'Inter', fontWeight: FontWeight.bold)),
-        content: SizedBox(
-          width: double.maxFinite,
-          child: ListView.separated(
-            shrinkWrap: true,
-            itemCount: boqs.length,
-            separatorBuilder: (_, __) => const Divider(height: 1),
-            itemBuilder: (c, idx) {
-              final b = boqs[idx];
-              final dtStr = DateFormat('dd MMM yyyy, hh:mm a')
-                  .format(b.createdAt.toLocal());
-              return ListTile(
-                contentPadding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                leading: CircleAvatar(
-                  backgroundColor: AppColors.primary.withValues(alpha: 0.12),
-                  child: Text('v${idx + 1}',
-                      style: const TextStyle(
-                          fontWeight: FontWeight.bold,
-                          color: AppColors.primary)),
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.white,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460, maxHeight: 540),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 12, 12),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: AppColors.primary.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(Icons.layers_outlined,
+                          size: 20, color: AppColors.primary),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Select BOQ Version',
+                            style: TextStyle(
+                              fontFamily: 'Inter',
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                              color: AppColors.textPrimary,
+                            ),
+                          ),
+                          Text(
+                            '${boqs.length} version${boqs.length == 1 ? '' : 's'} available',
+                            style: const TextStyle(
+                              fontFamily: 'Inter',
+                              fontSize: 12,
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close, size: 20),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => Navigator.pop(ctx),
+                    ),
+                  ],
                 ),
-                title: Text('BOQ v${idx + 1}',
-                    style: const TextStyle(fontWeight: FontWeight.bold)),
-                subtitle: Text('${b.items.length} items • $dtStr',
-                    style: const TextStyle(fontSize: 12)),
-                trailing: const Icon(Icons.arrow_forward_ios, size: 14),
-                onTap: () => Navigator.pop(ctx, idx),
-              );
-            },
+              ),
+              const Divider(height: 1, color: AppColors.border),
+              Flexible(
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.all(14),
+                  itemCount: boqs.length,
+                  separatorBuilder: (_, __) => const SizedBox(height: 8),
+                  itemBuilder: (c, idx) {
+                    final b = boqs[idx];
+                    final dtStr = DateFormat('dd MMM yyyy, hh:mm a')
+                        .format(b.createdAt.toLocal());
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () => Navigator.pop(ctx, idx),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: AppColors.border),
+                        ),
+                        child: Row(
+                          children: [
+                            CircleAvatar(
+                              radius: 19,
+                              backgroundColor:
+                                  AppColors.primary.withValues(alpha: 0.12),
+                              child: Text(
+                                'v${idx + 1}',
+                                style: const TextStyle(
+                                  fontFamily: 'Inter',
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.bold,
+                                  color: AppColors.primary,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'BOQ v${idx + 1}',
+                                    style: const TextStyle(
+                                      fontFamily: 'Inter',
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppColors.textPrimary,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '${b.items.length} item(s) • $dtStr',
+                                    style: const TextStyle(
+                                      fontFamily: 'Inter',
+                                      fontSize: 12,
+                                      color: AppColors.textSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const Icon(Icons.chevron_right_rounded,
+                                color: AppColors.textSecondary),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              const Divider(height: 1, color: AppColors.border),
+              Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    child: const Text('Cancel'),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-        ],
       ),
     );
     if (chosen == null) return;
@@ -1963,28 +2119,74 @@ Future<void> _openStepPdf(
 
     final scope = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Select Scope (BOQ v$versionIndex)',
-            style: const TextStyle(
-                fontFamily: 'Inter', fontWeight: FontWeight.bold)),
-        content: const Text(
-          'Choose the scope version of the BOQ PDF you want to view:',
-          style: TextStyle(fontFamily: 'Inter'),
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.white,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Select Scope (BOQ v$versionIndex)',
+                  style: const TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Choose which version of the BOQ PDF to open:',
+                  style: TextStyle(
+                    fontFamily: 'Inter',
+                    fontSize: 12.5,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                for (final opt in const [
+                  ('all', 'Main BOQ (All Items)', Icons.description_outlined),
+                  ('company', 'Company Scope', Icons.business_outlined),
+                  ('customer', 'Customer Scope', Icons.person_outline),
+                ])
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: OutlinedButton.icon(
+                      onPressed: () => Navigator.pop(ctx, opt.$1),
+                      icon: Icon(opt.$3, size: 18),
+                      label: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(opt.$2,
+                            style: const TextStyle(
+                                fontFamily: 'Inter',
+                                fontWeight: FontWeight.w600)),
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 12),
+                        side: const BorderSide(color: AppColors.border),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10)),
+                      ),
+                    ),
+                  ),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    child: const Text('Cancel'),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, 'all'),
-            child: const Text('Main BOQ (All)'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, 'company'),
-            child: const Text('Company Scope'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, 'customer'),
-            child: const Text('Customer Scope'),
-          ),
-        ],
       ),
     );
     if (scope == null) return;
@@ -1994,12 +2196,459 @@ Future<void> _openStepPdf(
     customFileName = '${custName}_BOQ_v${versionIndex}_$variant.pdf';
   }
 
+  PurchaseOrder? targetPo;
+  if (step == PipelineStep.purchaseOrder) {
+    final pos = <PurchaseOrder>[];
+    final seenIds = <String>{};
+    try {
+      final supabase = ref.read(supabaseClientProvider);
+      final rows = await supabase
+          .from('purchase_orders')
+          .select()
+          .eq('pipeline_id', pipeline.id)
+          .order('created_at', ascending: true);
+      for (final r in (rows as List)) {
+        final po =
+            PurchaseOrder.fromJson(Map<String, dynamic>.from(r as Map));
+        if (po.status != PurchaseOrderStatus.pending && seenIds.add(po.id)) {
+          pos.add(po);
+        }
+      }
+    } catch (_) {}
+
+    if (pos.isEmpty &&
+        pipeline.purchaseOrder != null &&
+        pipeline.purchaseOrder!.status != PurchaseOrderStatus.pending &&
+        seenIds.add(pipeline.purchaseOrder!.id)) {
+      pos.add(pipeline.purchaseOrder!);
+    }
+
+    final notesStr = pipeline.notes ?? '';
+    const prefix = '[EXTRA_POS:';
+    const suffix = ':EXTRA_POS]';
+    if (notesStr.contains(prefix)) {
+      final s = notesStr.indexOf(prefix) + prefix.length;
+      final e = notesStr.indexOf(suffix, s);
+      if (e > s) {
+        try {
+          final decoded = jsonDecode(notesStr.substring(s, e));
+          if (decoded is List) {
+            for (final item in decoded.whereType<Map>()) {
+              final extraPo =
+                  PurchaseOrder.fromJson(Map<String, dynamic>.from(item));
+              if (seenIds.add(extraPo.id)) {
+                pos.add(extraPo);
+              }
+            }
+          }
+        } catch (_) {}
+      }
+    }
+
+    if (pos.isEmpty && pipeline.purchaseOrder != null) {
+      pos.add(pipeline.purchaseOrder!);
+    }
+
+    if (!context.mounted) return;
+    if (pos.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No Purchase Order data found.')),
+      );
+      return;
+    }
+
+    // Returns -1 for combined Purchase Status Report, or >= 0 for a specific PO
+    final chosenPoIdx = await showDialog<int>(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.white,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460, maxHeight: 560),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 12, 12),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: AppColors.primary.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(Icons.shopping_bag_outlined,
+                          size: 20, color: AppColors.primary),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Select Purchase Order',
+                            style: TextStyle(
+                              fontFamily: 'Inter',
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                              color: AppColors.textPrimary,
+                            ),
+                          ),
+                          Text(
+                            '${pos.length} PO${pos.length == 1 ? '' : 's'} available',
+                            style: const TextStyle(
+                              fontFamily: 'Inter',
+                              fontSize: 12,
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close, size: 20),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => Navigator.pop(ctx),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1, color: AppColors.border),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 12, 14, 4),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => Navigator.pop(ctx, -1),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 14, vertical: 11),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF0FDF4),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: const Color(0xFF86EFAC)),
+                    ),
+                    child: const Row(
+                      children: [
+                        CircleAvatar(
+                          radius: 18,
+                          backgroundColor: Color(0xFFDCFCE7),
+                          child: Icon(Icons.fact_check_outlined,
+                              size: 19, color: Color(0xFF15803D)),
+                        ),
+                        SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Purchase Status Report PDF',
+                                style: TextStyle(
+                                  fontFamily: 'Inter',
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF166534),
+                                ),
+                              ),
+                              SizedBox(height: 1),
+                              Text(
+                                'All Purchased (with qty) & Not Available items',
+                                style: TextStyle(
+                                  fontFamily: 'Inter',
+                                  fontSize: 11.5,
+                                  color: Color(0xFF15803D),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Icon(Icons.chevron_right_rounded,
+                            color: Color(0xFF15803D)),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              Flexible(
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 14),
+                  itemCount: pos.length,
+                  separatorBuilder: (_, __) => const SizedBox(height: 8),
+                  itemBuilder: (c, idx) {
+                    final po = pos[idx];
+                    final claimedByOthers = <String>{};
+                    for (int j = 0; j < pos.length; j++) {
+                      if (j == idx) continue;
+                      for (final otherItem in pos[j].items) {
+                        if (otherItem.notAvailable) continue;
+                        if (otherItem.purchasedQty > 0.000000001 || j > 0) {
+                          claimedByOthers
+                              .add(otherItem.description.trim().toLowerCase());
+                        }
+                      }
+                    }
+                    final ownItemCount = po.items
+                        .where((it) => !claimedByOthers
+                            .contains(it.description.trim().toLowerCase()))
+                        .length;
+                    final dtStr = DateFormat('dd MMM yyyy, hh:mm a')
+                        .format(po.createdAt.toLocal());
+                    final vendorLabel = po.vendorDetails.vendorName.isNotEmpty
+                        ? po.vendorDetails.vendorName
+                        : 'Vendor';
+                    final isReceived =
+                        po.status == PurchaseOrderStatus.received;
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () => Navigator.pop(ctx, idx),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: AppColors.border),
+                        ),
+                        child: Row(
+                          children: [
+                            CircleAvatar(
+                              radius: 19,
+                              backgroundColor:
+                                  AppColors.primary.withValues(alpha: 0.12),
+                              child: Text(
+                                'P${idx + 1}',
+                                style: const TextStyle(
+                                  fontFamily: 'Inter',
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.bold,
+                                  color: AppColors.primary,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 4,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    children: [
+                                      Text(
+                                        'PO #${idx + 1} · $vendorLabel',
+                                        style: const TextStyle(
+                                          fontFamily: 'Inter',
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: AppColors.textPrimary,
+                                        ),
+                                      ),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 6, vertical: 1),
+                                        decoration: BoxDecoration(
+                                          color: isReceived
+                                              ? const Color(0xFFDCFCE7)
+                                              : const Color(0xFFDBEAFE),
+                                          borderRadius:
+                                              BorderRadius.circular(10),
+                                        ),
+                                        child: Text(
+                                          po.status.displayName.toUpperCase(),
+                                          style: TextStyle(
+                                            fontFamily: 'Inter',
+                                            fontSize: 9.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: isReceived
+                                                ? const Color(0xFF15803D)
+                                                : const Color(0xFF1D4ED8),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '${po.poNumber} • $ownItemCount item(s) • $dtStr',
+                                    style: const TextStyle(
+                                      fontFamily: 'Inter',
+                                      fontSize: 11.5,
+                                      color: AppColors.textSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const Icon(Icons.chevron_right_rounded,
+                                color: AppColors.textSecondary),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              const Divider(height: 1, color: AppColors.border),
+              Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    child: const Text('Cancel'),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (chosenPoIdx == null) return;
+
+    // Build clean per-PO item sets so moved/not-available items never duplicate
+    final cleanedPos = <PurchaseOrder>[];
+    for (int i = 0; i < pos.length; i++) {
+      final po = pos[i];
+      final claimedByOthers = <String>{};
+      for (int j = 0; j < pos.length; j++) {
+        if (j == i) continue;
+        for (final otherItem in pos[j].items) {
+          if (otherItem.notAvailable) continue;
+          if (otherItem.purchasedQty > 0.000000001 || j > 0) {
+            claimedByOthers.add(otherItem.description.trim().toLowerCase());
+          }
+        }
+      }
+      final ownItems = po.items
+          .where((it) =>
+              !claimedByOthers.contains(it.description.trim().toLowerCase()))
+          .toList();
+      cleanedPos.add(PurchaseOrder.fromJson({
+        'id': po.id,
+        'pipeline_id': po.pipelineId,
+        'po_number': po.poNumber,
+        'vendor_details': po.vendorDetails.toJson(),
+        'items': (ownItems.isNotEmpty ? ownItems : po.items)
+            .map((e) => e.toJson())
+            .toList(),
+        'total_amount': po.totalAmount,
+        'status': po.status.name,
+        'purchase_notes': po.purchaseNotes,
+        'created_at': po.createdAt.toIso8601String(),
+        'updated_at': po.updatedAt.toIso8601String(),
+      }));
+    }
+
+    if (chosenPoIdx == -1) {
+      if (!context.mounted) return;
+      showDialog(
+        context: context,
+        barrierDismissible: false,
+        barrierColor: Colors.black.withValues(alpha: 0.45),
+        builder: (ctx) => const PopScope(
+          canPop: false,
+          child: PdfLoadingDialog(
+            title: 'Generating Status PDF',
+            subtitle: 'Building Purchased & Not Available report...',
+          ),
+        ),
+      );
+      try {
+        final templateConfig =
+            await _fetchTemplateConfig(ref, 'purchase_order');
+        final customer = pipeline.customer ??
+            Customer(
+              id: pipeline.customerId,
+              companyName: 'Customer',
+              contactPerson: 'Contact',
+              phone: '',
+              email: '',
+              createdBy: '',
+              createdAt: DateTime.now(),
+              updatedAt: DateTime.now(),
+            );
+        final product = pipeline.product ??
+            Product(
+              id: pipeline.productId,
+              name: 'Product',
+              category: 'HVAC',
+              baseSpecs: const ProductBaseSpecs(
+                  quotationFields: [], boqRequiredFields: []),
+              isActive: true,
+              createdAt: DateTime.now(),
+              updatedAt: DateTime.now(),
+            );
+        final bytes = await PdfService.generatePurchaseStatusReportPdf(
+          purchaseOrders: cleanedPos,
+          customer: customer,
+          product: product,
+          templateConfig: templateConfig,
+        );
+        if (context.mounted) Navigator.pop(context);
+        if (context.mounted) {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (context) => PdfPreviewScreen(
+                pdfBytes: bytes,
+                fileName:
+                    'PO_Status_Report_${DateFormat('yyyyMMdd').format(DateTime.now())}.pdf',
+              ),
+            ),
+          );
+        }
+      } catch (e) {
+        if (context.mounted) Navigator.pop(context);
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Failed to generate status PDF: $e'),
+              backgroundColor: AppColors.error,
+            ),
+          );
+        }
+      }
+      return;
+    }
+
+    final selectedClean = cleanedPos[chosenPoIdx];
+    final availableOnly =
+        selectedClean.items.where((it) => !it.notAvailable).toList();
+    targetPo = PurchaseOrder.fromJson({
+      'id': selectedClean.id,
+      'pipeline_id': selectedClean.pipelineId,
+      'po_number': selectedClean.poNumber,
+      'vendor_details': selectedClean.vendorDetails.toJson(),
+      'items': (availableOnly.isNotEmpty ? availableOnly : selectedClean.items)
+          .map((e) => e.toJson())
+          .toList(),
+      'total_amount': selectedClean.totalAmount,
+      'status': selectedClean.status.name,
+      'purchase_notes': selectedClean.purchaseNotes,
+      'created_at': selectedClean.createdAt.toIso8601String(),
+      'updated_at': selectedClean.updatedAt.toIso8601String(),
+    });
+    customFileName = '${targetPo.poNumber.replaceAll('/', '_')}.pdf';
+  }
+
   if (!context.mounted) return;
   showDialog(
     context: context,
     barrierDismissible: false,
-    builder: (ctx) => const Center(
-      child: CircularProgressIndicator(color: AppColors.primary),
+    barrierColor: Colors.black.withValues(alpha: 0.45),
+    builder: (ctx) => const PopScope(
+      canPop: false,
+      child: PdfLoadingDialog(
+        title: 'Generating PDF',
+        subtitle: 'Please wait a moment...',
+      ),
     ),
   );
   try {
@@ -2009,6 +2658,7 @@ Future<void> _openStepPdf(
       step,
       variant: variant,
       targetBoq: targetBoq,
+      targetPo: targetPo,
     );
     if (context.mounted) Navigator.pop(context);
     if (context.mounted) {
@@ -2063,7 +2713,7 @@ Future<Map<String, dynamic>> _fetchTemplateConfig(
 
 Future<Uint8List> _generatePdfOnTheFly(
     WidgetRef ref, SalesPipeline pipeline, PipelineStep step,
-    {String? variant, Boq? targetBoq}) async {
+    {String? variant, Boq? targetBoq, PurchaseOrder? targetPo}) async {
   final supabase = ref.read(supabaseClientProvider);
 
   // Safely resolve customer and product with fallbacks in case of RLS filters or missing relations
@@ -2159,11 +2809,13 @@ Future<Uint8List> _generatePdfOnTheFly(
         templateConfig: templateConfig,
       );
     case PipelineStep.purchaseOrder:
-      if (pipeline.purchaseOrder == null)
-        throw Exception('Material Requisition data not found');
+      final poToRender = targetPo ?? pipeline.purchaseOrder;
+      if (poToRender == null) {
+        throw Exception('Purchase Order data not found');
+      }
       final templateConfig = await _fetchTemplateConfig(ref, 'purchase_order');
       return await PdfService.generatePurchaseOrderPdf(
-        purchaseOrder: pipeline.purchaseOrder!,
+        purchaseOrder: poToRender,
         customer: customer,
         product: product,
         templateConfig: templateConfig,

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../providers/admin_impersonation_provider.dart';
 
 /// Keep payment receipts separate from coverage. A gateway callback alone
 /// cannot activate an AMC, and an insert timeout must not cause another insert.
@@ -69,6 +70,7 @@ class AmcCheckout {
     required int visits,
     required String terms,
   }) async {
+    ImpersonationSession.ensureWritable();
     if (isDemo(payment)) return null;
     final data = {
       'customer_id': customerId,

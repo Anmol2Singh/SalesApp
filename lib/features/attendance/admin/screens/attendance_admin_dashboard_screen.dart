@@ -90,6 +90,10 @@ class _SetupState extends ConsumerState<AttendanceAdminDashboardScreen> {
                               icon: const Icon(Icons.more_time),
                               label: const Text('Add shift')),
                         ]),
+                        AttendanceTeamsAndReportsSection(
+                          offices: offices,
+                          staff: staff,
+                        ),
                         _title('Staff assignments'),
                         if (shifts.isEmpty || offices.isEmpty)
                           const Text(

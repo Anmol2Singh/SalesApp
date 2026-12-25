@@ -899,7 +899,19 @@ class _DailyTransactionDialogState extends ConsumerState<_DailyTransactionDialog
 
       String? syncedLedgerNote;
       if (widget.editing != null) {
-        await repo.updateTransaction(widget.editing!.id, data);
+        final oldTx = widget.editing!;
+        await repo.updateTransaction(oldTx.id, data);
+        syncedLedgerNote = await _syncEditedTransactionToLedger(
+          oldTx: oldTx,
+          companyId: company.id,
+          newPartyName: _partyController.text.trim(),
+          newDate: _date,
+          newPaymentMode: _paymentMode,
+          newTransactionName: _txNameController.text.trim(),
+          newRemark: _remarkController.text.trim(),
+          newAmount: amount,
+          newNature: _nature,
+        );
       } else {
         await repo.createTransaction(data);
         if (amount > 0 && _partyController.text.trim().isNotEmpty) {
@@ -1057,6 +1069,197 @@ class _DailyTransactionDialogState extends ConsumerState<_DailyTransactionDialog
       }
     } catch (e) {
       debugPrint('Auto-sync to PM ledger failed: $e');
+    }
+    return null;
+  }
+
+  /// Updates the corresponding Financial Ledger row in Project Manager when an
+  /// existing daily transaction is edited (falls back to creating one if missing).
+  Future<String?> _syncEditedTransactionToLedger({
+    required PmDailyTransaction oldTx,
+    required String companyId,
+    required String newPartyName,
+    required DateTime newDate,
+    required String newPaymentMode,
+    required String newTransactionName,
+    required String newRemark,
+    required double newAmount,
+    required PmEntryNature newNature,
+  }) async {
+    try {
+      final supabase = ref.read(supabaseClientProvider);
+      final ledgerRepo = ref.read(pmLedgerRepositoryProvider);
+      final oldDateStr = oldTx.date.toIso8601String().split('T').first;
+      final newDateStr = newDate.toIso8601String().split('T').first;
+      final oldAmount = oldTx.type == PmTransactionFlow.credit
+          ? oldTx.creditAmount
+          : oldTx.debitAmount;
+      final oldRemark = (oldTx.remark ?? '').trim();
+      final oldParticulars = oldRemark.isNotEmpty
+          ? (oldTx.transactionName.isNotEmpty
+              ? '${oldTx.transactionName} - $oldRemark'
+              : oldRemark)
+          : (oldTx.transactionName.isNotEmpty
+              ? oldTx.transactionName
+              : 'Daily Transaction');
+      final newParticulars = newRemark.isNotEmpty
+          ? (newTransactionName.isNotEmpty
+              ? '$newTransactionName - $newRemark'
+              : newRemark)
+          : (newTransactionName.isNotEmpty
+              ? newTransactionName
+              : 'Daily Transaction');
+
+      final candidateNames = <String>{
+        oldTx.partyName.trim().toLowerCase(),
+        newPartyName.trim().toLowerCase(),
+      }..remove('');
+
+      Future<bool> tryUpdatePurchase() async {
+        final vendRes = await supabase
+            .from('pm_purchases')
+            .select('id, site_name, party_print_name')
+            .eq('company_id', companyId);
+
+        for (final v in (vendRes as List)) {
+          final site = (v['site_name'] as String? ?? '').trim().toLowerCase();
+          final printName =
+              (v['party_print_name'] as String? ?? '').trim().toLowerCase();
+          if (!candidateNames.contains(site) &&
+              !(printName.isNotEmpty && candidateNames.contains(printName))) {
+            continue;
+          }
+          final purchaseId = v['id'] as String;
+          final entries =
+              await ledgerRepo.getLedgerEntries(purchaseId, isPurchase: true);
+          final oldMatches = entries.where((e) {
+            final d = e.date.toIso8601String().split('T').first;
+            final amtMatch = (e.paymentReceived - oldAmount).abs() < 0.01;
+            return d == oldDateStr && amtMatch;
+          }).toList();
+
+          final target = oldMatches.isEmpty
+              ? null
+              : oldMatches.firstWhere(
+                  (e) =>
+                      (e.particulars ?? '').trim().toLowerCase() ==
+                          oldParticulars.toLowerCase() ||
+                      (e.paymentType ?? '').trim().toLowerCase() ==
+                          oldTx.paymentMode.trim().toLowerCase(),
+                  orElse: () => oldMatches.first,
+                );
+
+          if (target != null) {
+            await ledgerRepo.updateLedgerEntry(
+              target.id,
+              {
+                'date': newDateStr,
+                'payment_type': newPaymentMode,
+                'particulars': newParticulars,
+                'payment_paid': newAmount,
+              },
+              isPurchase: true,
+            );
+            await ref
+                .read(pmPurchasesRepositoryProvider)
+                .syncPurchaseTotals(purchaseId);
+            ref.invalidate(
+                pmLedgerEntriesProvider((id: purchaseId, isPurchase: true)));
+            ref.invalidate(pmPurchaseDetailProvider(purchaseId));
+            ref.invalidate(pmPurchasesListProvider);
+            return true;
+          }
+        }
+        return false;
+      }
+
+      Future<bool> tryUpdateSales() async {
+        final projRes = await supabase
+            .from('pm_projects')
+            .select(
+                'id, site_name, customer:customers(customer_name, company_name)')
+            .eq('company_id', companyId);
+
+        for (final p in (projRes as List)) {
+          final site = (p['site_name'] as String? ?? '').trim().toLowerCase();
+          final cust = p['customer'] as Map<String, dynamic>?;
+          final custName =
+              (cust?['customer_name'] as String? ?? '').trim().toLowerCase();
+          final compName =
+              (cust?['company_name'] as String? ?? '').trim().toLowerCase();
+          if (!candidateNames.contains(site) &&
+              !(custName.isNotEmpty && candidateNames.contains(custName)) &&
+              !(compName.isNotEmpty && candidateNames.contains(compName))) {
+            continue;
+          }
+          final projectId = p['id'] as String;
+          final entries =
+              await ledgerRepo.getLedgerEntries(projectId, isPurchase: false);
+          final oldMatches = entries.where((e) {
+            final d = e.date.toIso8601String().split('T').first;
+            final amtMatch = (e.paymentReceived - oldAmount).abs() < 0.01;
+            return d == oldDateStr && amtMatch;
+          }).toList();
+
+          final target = oldMatches.isEmpty
+              ? null
+              : oldMatches.firstWhere(
+                  (e) =>
+                      (e.particulars ?? '').trim().toLowerCase() ==
+                          oldParticulars.toLowerCase() ||
+                      (e.paymentType ?? '').trim().toLowerCase() ==
+                          oldTx.paymentMode.trim().toLowerCase(),
+                  orElse: () => oldMatches.first,
+                );
+
+          if (target != null) {
+            await ledgerRepo.updateLedgerEntry(
+              target.id,
+              {
+                'date': newDateStr,
+                'payment_type': newPaymentMode,
+                'particulars': newParticulars,
+                'payment_received': newAmount,
+              },
+              isPurchase: false,
+            );
+            await ref
+                .read(pmProjectsRepositoryProvider)
+                .syncProjectTotals(projectId);
+            ref.invalidate(
+                pmLedgerEntriesProvider((id: projectId, isPurchase: false)));
+            ref.invalidate(pmProjectDetailProvider(projectId));
+            ref.invalidate(pmProjectsListProvider);
+            return true;
+          }
+        }
+        return false;
+      }
+
+      if (oldTx.entryNature == PmEntryNature.purchase ||
+          newNature == PmEntryNature.purchase) {
+        if (await tryUpdatePurchase()) return 'Updated in Purchase Ledger.';
+        if (await tryUpdateSales()) return 'Updated in Sales Ledger.';
+      } else {
+        if (await tryUpdateSales()) return 'Updated in Sales Ledger.';
+        if (await tryUpdatePurchase()) return 'Updated in Purchase Ledger.';
+      }
+
+      // If no matching prior row existed and new amount > 0, create it now
+      if (newAmount > 0 && newPartyName.trim().isNotEmpty) {
+        return await _syncToProjectManagerLedger(
+          companyId: companyId,
+          partyName: newPartyName,
+          date: newDate,
+          paymentMode: newPaymentMode,
+          transactionName: newTransactionName,
+          remark: newRemark,
+          amount: newAmount,
+          nature: newNature,
+        );
+      }
+    } catch (e) {
+      debugPrint('Auto-update PM ledger failed: $e');
     }
     return null;
   }

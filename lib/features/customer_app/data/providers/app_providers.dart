@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:salesapp/features/customer_app/data/repositories/app_repositories.dart';
 import 'package:salesapp/features/customer_app/data/models/data_models.dart';
+import 'package:salesapp/features/customer_app/data/providers/admin_impersonation_provider.dart';
 
 // Repositories Providers
 final authRepositoryProvider = Provider<AuthRepository>((ref) {
@@ -17,8 +18,26 @@ final authStateProvider = StreamProvider<String?>((ref) {
   return ref.watch(authRepositoryProvider).authStateChanges;
 });
 
+/// Effective customer identity: prefers an active Admin/Super Admin preview
+/// session without overwriting the admin's real auth session.
+final effectiveCustomerUidProvider = Provider<String?>((ref) {
+  final impersonated = ref.watch(adminImpersonationProvider);
+  if (impersonated != null) return impersonated.customerId;
+  return ref.watch(authStateProvider).valueOrNull;
+});
+
 final userProfileProvider = FutureProvider<Map<String, dynamic>>((ref) async {
   final repository = ref.watch(authRepositoryProvider);
+  final impersonated = ref.watch(adminImpersonationProvider);
+  if (impersonated != null) {
+    ImpersonationSession.current = impersonated;
+    final profile = await repository.getUserProfile();
+    return {
+      ...profile,
+      'displayName': profile['name'] ?? impersonated.name,
+      'savedAddresses': profile['savedAddresses'] ?? const <String>[],
+    };
+  }
   final uid = await ref.watch(authStateProvider.future);
   if (uid == null) return {};
   final profile = await repository.getUserProfile();
@@ -35,18 +54,23 @@ final userProfileProvider = FutureProvider<Map<String, dynamic>>((ref) async {
 
 // Product and Data Lists Providers
 final productsProvider = FutureProvider<List<Product>>((ref) {
+  final impersonated = ref.watch(adminImpersonationProvider);
+  if (impersonated != null) {
+    ImpersonationSession.current = impersonated;
+    return ref.watch(customerRepositoryProvider).getProducts();
+  }
   if (ref.watch(authStateProvider).valueOrNull == null) return const [];
   return ref.watch(customerRepositoryProvider).getProducts();
 });
 
 final advertisementProductsProvider = FutureProvider<List<Product>>((ref) {
-  if (ref.watch(authStateProvider).valueOrNull == null) return const [];
+  if (ref.watch(effectiveCustomerUidProvider) == null) return const [];
   return ref.watch(customerRepositoryProvider).getAdvertisementProducts();
 });
 
 final productDetailProvider =
     FutureProvider.family<Product?, String>((ref, productId) async {
-  if (ref.watch(authStateProvider).valueOrNull == null) return null;
+  if (ref.watch(effectiveCustomerUidProvider) == null) return null;
   final repository = ref.watch(customerRepositoryProvider);
   try {
     final purchased = await repository.getProducts();
@@ -64,17 +88,27 @@ final productDetailProvider =
 });
 
 final serviceRequestsProvider = FutureProvider<List<ServiceRequest>>((ref) {
+  final impersonated = ref.watch(adminImpersonationProvider);
+  if (impersonated != null) {
+    ImpersonationSession.current = impersonated;
+    return ref.watch(customerRepositoryProvider).getServiceRequests();
+  }
   if (ref.watch(authStateProvider).valueOrNull == null) return const [];
   return ref.watch(customerRepositoryProvider).getServiceRequests();
 });
 
 final invoicesProvider = FutureProvider<List<Invoice>>((ref) {
+  final impersonated = ref.watch(adminImpersonationProvider);
+  if (impersonated != null) {
+    ImpersonationSession.current = impersonated;
+    return ref.watch(customerRepositoryProvider).getInvoices();
+  }
   if (ref.watch(authStateProvider).valueOrNull == null) return const [];
   return ref.watch(customerRepositoryProvider).getInvoices();
 });
 
 final supportTicketsProvider = FutureProvider<List<SupportTicket>>((ref) {
-  if (ref.watch(authStateProvider).valueOrNull == null) return const [];
+  if (ref.watch(effectiveCustomerUidProvider) == null) return const [];
   return ref.watch(customerRepositoryProvider).getSupportTickets();
 });
 
@@ -87,11 +121,16 @@ final activeTechnicianLocationProvider =
 });
 
 final activityLogsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) {
+  final impersonated = ref.watch(adminImpersonationProvider);
+  if (impersonated != null) {
+    ImpersonationSession.current = impersonated;
+    return ref.watch(customerRepositoryProvider).getActivityLogs();
+  }
   if (ref.watch(authStateProvider).valueOrNull == null) return const [];
   return ref.watch(customerRepositoryProvider).getActivityLogs();
 });
 
 final notificationsViewedProvider = StateProvider<bool>((ref) {
-  ref.watch(authStateProvider);
+  ref.watch(effectiveCustomerUidProvider);
   return false;
 });

@@ -22,7 +22,8 @@ class LocationResult {
 }
 
 class AttendanceLocationService {
-  static String? validate(LocationResult result, int radius) {
+  static String? validate(LocationResult result, int radius,
+      {bool allowAnywhere = false}) {
     final lat = result.latitude,
         lng = result.longitude,
         accuracy = result.accuracy;
@@ -40,11 +41,16 @@ class AttendanceLocationService {
         lng.abs() > 180) {
       return 'Invalid GPS reading. Try again.';
     }
-    if (accuracy == null ||
-        !accuracy.isFinite ||
-        accuracy <= 0 ||
-        accuracy > 150 ||
-        accuracy > radius) {
+    if (accuracy == null || !accuracy.isFinite || accuracy <= 0) {
+      return 'Enable precise location and try again.';
+    }
+    if (allowAnywhere) {
+      if (accuracy > 500) {
+        return 'GPS signal too weak. Step outside or enable high-accuracy location.';
+      }
+      return null;
+    }
+    if (accuracy > 150 || accuracy > radius) {
       return 'Enable precise location and try again.';
     }
     return null;

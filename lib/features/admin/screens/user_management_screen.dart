@@ -49,6 +49,29 @@ final usersListProvider = FutureProvider<List<Profile>>((ref) async {
       .toList();
 });
 
+final deactivatedStaffUsersProvider = FutureProvider<List<Profile>>((ref) async {
+  final supabase = ref.watch(supabaseClientProvider);
+  final response = await supabase
+      .from('profiles')
+      .select()
+      .order('created_at', ascending: false);
+
+  final rawProfiles = (response as List<dynamic>)
+      .map((json) => Profile.fromJson(json as Map<String, dynamic>))
+      .toList();
+
+  return rawProfiles
+      .where((p) =>
+          (p.isActive == false ||
+              p.deletedAt != null ||
+              p.roles.any((r) => r.value == 'deactivated')) &&
+          !p.roles.contains(UserRole.customer) &&
+          p.primaryRole != UserRole.customer &&
+          p.primaryRole != UserRole.technician &&
+          !(p.email.toLowerCase().endsWith('@izyheat-customer.com')))
+      .toList();
+});
+
 class UserManagementScreen extends ConsumerStatefulWidget {
   final bool isEmbedded;
   const UserManagementScreen({super.key, this.isEmbedded = false});
@@ -60,6 +83,7 @@ class UserManagementScreen extends ConsumerStatefulWidget {
 
 class _UserManagementScreenState extends ConsumerState<UserManagementScreen> {
   UserRole? _selectedRoleFilter;
+  bool _showDeactivatedOnly = false;
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
 
@@ -69,7 +93,11 @@ class _UserManagementScreenState extends ConsumerState<UserManagementScreen> {
     super.dispose();
   }
 
-  void _showRoleSearchDialog(List<Profile> allUsers, bool isCurrentSuperAdmin) {
+  void _showRoleSearchDialog(
+    List<Profile> allUsers,
+    int deactivatedCount,
+    bool isCurrentSuperAdmin,
+  ) {
     showDialog(
       context: context,
       builder: (dialogCtx) {
@@ -102,10 +130,13 @@ class _UserManagementScreenState extends ConsumerState<UserManagementScreen> {
                         'Select Role Filter',
                         style: TextStyle(fontFamily: 'Inter', fontSize: 17, fontWeight: FontWeight.bold),
                       ),
-                      if (_selectedRoleFilter != null)
+                      if (_selectedRoleFilter != null || _showDeactivatedOnly)
                         TextButton(
                           onPressed: () {
-                            setState(() => _selectedRoleFilter = null);
+                            setState(() {
+                              _selectedRoleFilter = null;
+                              _showDeactivatedOnly = false;
+                            });
                             Navigator.pop(dialogCtx);
                           },
                           child: const Text('Clear', style: TextStyle(color: AppColors.error, fontSize: 13)),
@@ -137,11 +168,13 @@ class _UserManagementScreenState extends ConsumerState<UserManagementScreen> {
                   children: [
                     ListTile(
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                      selected: _selectedRoleFilter == null,
+                      selected: _selectedRoleFilter == null && !_showDeactivatedOnly,
                       selectedTileColor: AppColors.primary.withOpacity(0.1),
                       leading: Icon(
                         Icons.people_alt_outlined,
-                        color: _selectedRoleFilter == null ? AppColors.primary : AppColors.textSecondary,
+                        color: (_selectedRoleFilter == null && !_showDeactivatedOnly)
+                            ? AppColors.primary
+                            : AppColors.textSecondary,
                         size: 20,
                       ),
                       title: Text(
@@ -149,15 +182,65 @@ class _UserManagementScreenState extends ConsumerState<UserManagementScreen> {
                         style: TextStyle(
                           fontFamily: 'Inter',
                           fontSize: 14,
-                          fontWeight: _selectedRoleFilter == null ? FontWeight.bold : FontWeight.w500,
-                          color: _selectedRoleFilter == null ? AppColors.primary : AppColors.textPrimary,
+                          fontWeight: (_selectedRoleFilter == null && !_showDeactivatedOnly)
+                              ? FontWeight.bold
+                              : FontWeight.w500,
+                          color: (_selectedRoleFilter == null && !_showDeactivatedOnly)
+                              ? AppColors.primary
+                              : AppColors.textPrimary,
                         ),
                       ),
-                      trailing: _selectedRoleFilter == null
+                      trailing: (_selectedRoleFilter == null && !_showDeactivatedOnly)
                           ? const Icon(Icons.check, color: AppColors.primary, size: 20)
                           : null,
                       onTap: () {
-                        setState(() => _selectedRoleFilter = null);
+                        setState(() {
+                          _selectedRoleFilter = null;
+                          _showDeactivatedOnly = false;
+                        });
+                        Navigator.pop(dialogCtx);
+                      },
+                    ),
+                    ListTile(
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                      selected: _showDeactivatedOnly,
+                      selectedTileColor: AppColors.error.withOpacity(0.1),
+                      leading: Icon(
+                        Icons.person_off_outlined,
+                        color: _showDeactivatedOnly ? AppColors.error : AppColors.textSecondary,
+                        size: 20,
+                      ),
+                      title: Text(
+                        'Deactivated Accounts',
+                        style: TextStyle(
+                          fontFamily: 'Inter',
+                          fontSize: 14,
+                          fontWeight: _showDeactivatedOnly ? FontWeight.bold : FontWeight.w500,
+                          color: _showDeactivatedOnly ? AppColors.error : AppColors.textPrimary,
+                        ),
+                      ),
+                      trailing: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: _showDeactivatedOnly
+                              ? AppColors.error
+                              : AppColors.error.withOpacity(0.1),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          '$deactivatedCount',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: _showDeactivatedOnly ? Colors.white : AppColors.error,
+                          ),
+                        ),
+                      ),
+                      onTap: () {
+                        setState(() {
+                          _showDeactivatedOnly = true;
+                          _selectedRoleFilter = null;
+                        });
                         Navigator.pop(dialogCtx);
                       },
                     ),
@@ -166,7 +249,7 @@ class _UserManagementScreenState extends ConsumerState<UserManagementScreen> {
                       final count = allUsers
                           .where((u) => u.primaryRole == role || u.roles.contains(role))
                           .length;
-                      final isSelected = _selectedRoleFilter == role;
+                      final isSelected = !_showDeactivatedOnly && _selectedRoleFilter == role;
                       return ListTile(
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                         selected: isSelected,
@@ -203,7 +286,10 @@ class _UserManagementScreenState extends ConsumerState<UserManagementScreen> {
                           ),
                         ),
                         onTap: () {
-                          setState(() => _selectedRoleFilter = role);
+                          setState(() {
+                            _selectedRoleFilter = role;
+                            _showDeactivatedOnly = false;
+                          });
                           Navigator.pop(dialogCtx);
                         },
                       );
@@ -297,6 +383,7 @@ class _UserManagementScreenState extends ConsumerState<UserManagementScreen> {
   @override
   Widget build(BuildContext context) {
     final usersAsync = ref.watch(usersListProvider);
+    final deactivatedAsync = ref.watch(deactivatedStaffUsersProvider);
     final currentProfile = ref.watch(currentProfileProvider);
     final isCurrentSuperAdmin = currentProfile?.isSuperAdmin == true;
     final isCurrentAdmin = currentProfile?.isAdminOrSuperAdmin == true;
@@ -313,8 +400,15 @@ class _UserManagementScreenState extends ConsumerState<UserManagementScreen> {
           final visibleUsers = isCurrentSuperAdmin
               ? users
               : users.where((u) => !u.isSuperAdmin).toList();
-          final filteredUsers = visibleUsers.where((u) {
-            final matchesRole = _selectedRoleFilter == null ||
+          final deactivatedAll = deactivatedAsync.valueOrNull ?? const <Profile>[];
+          final visibleDeactivated = isCurrentSuperAdmin
+              ? deactivatedAll
+              : deactivatedAll.where((u) => !u.isSuperAdmin).toList();
+          final sourceUsers =
+              _showDeactivatedOnly ? visibleDeactivated : visibleUsers;
+          final filteredUsers = sourceUsers.where((u) {
+            final matchesRole = _showDeactivatedOnly ||
+                _selectedRoleFilter == null ||
                 u.primaryRole == _selectedRoleFilter ||
                 u.roles.contains(_selectedRoleFilter);
             final query = _searchQuery.toLowerCase();
@@ -379,20 +473,28 @@ class _UserManagementScreenState extends ConsumerState<UserManagementScreen> {
 
                     // Searchable Role Dropdown Button
                     InkWell(
-                      onTap: () => _showRoleSearchDialog(visibleUsers, isCurrentSuperAdmin),
+                      onTap: () => _showRoleSearchDialog(
+                        visibleUsers,
+                        visibleDeactivated.length,
+                        isCurrentSuperAdmin,
+                      ),
                       borderRadius: BorderRadius.circular(10),
                       child: Container(
                         height: 42,
                         padding: const EdgeInsets.symmetric(horizontal: 12),
                         decoration: BoxDecoration(
-                          color: _selectedRoleFilter != null
-                              ? AppColors.primary.withOpacity(0.12)
-                              : AppColors.background,
+                          color: _showDeactivatedOnly
+                              ? AppColors.error.withOpacity(0.1)
+                              : (_selectedRoleFilter != null
+                                  ? AppColors.primary.withOpacity(0.12)
+                                  : AppColors.background),
                           borderRadius: BorderRadius.circular(10),
                           border: Border.all(
-                            color: _selectedRoleFilter != null
-                                ? AppColors.primary
-                                : AppColors.border,
+                            color: _showDeactivatedOnly
+                                ? AppColors.error
+                                : (_selectedRoleFilter != null
+                                    ? AppColors.primary
+                                    : AppColors.border),
                             width: 1.2,
                           ),
                         ),
@@ -400,39 +502,56 @@ class _UserManagementScreenState extends ConsumerState<UserManagementScreen> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(
-                              Icons.filter_list_rounded,
+                              _showDeactivatedOnly
+                                  ? Icons.person_off_outlined
+                                  : Icons.filter_list_rounded,
                               size: 18,
-                              color: _selectedRoleFilter != null
-                                  ? AppColors.primary
-                                  : AppColors.textSecondary,
+                              color: _showDeactivatedOnly
+                                  ? AppColors.error
+                                  : (_selectedRoleFilter != null
+                                      ? AppColors.primary
+                                      : AppColors.textSecondary),
                             ),
                             const SizedBox(width: 6),
                             ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 160),
+                              constraints: const BoxConstraints(maxWidth: 165),
                               child: Text(
-                                _selectedRoleFilter == null
-                                    ? 'Filter by Role'
-                                    : _selectedRoleFilter!.displayName,
+                                _showDeactivatedOnly
+                                    ? 'Deactivated Accounts'
+                                    : (_selectedRoleFilter == null
+                                        ? 'Filter by Role'
+                                        : _selectedRoleFilter!.displayName),
                                 style: TextStyle(
                                   fontFamily: 'Inter',
                                   fontSize: 13,
-                                  fontWeight: _selectedRoleFilter != null
+                                  fontWeight: (_selectedRoleFilter != null || _showDeactivatedOnly)
                                       ? FontWeight.bold
                                       : FontWeight.w500,
-                                  color: _selectedRoleFilter != null
-                                      ? AppColors.primary
-                                      : AppColors.textPrimary,
+                                  color: _showDeactivatedOnly
+                                      ? AppColors.error
+                                      : (_selectedRoleFilter != null
+                                          ? AppColors.primary
+                                          : AppColors.textPrimary),
                                 ),
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
                             const SizedBox(width: 4),
-                            if (_selectedRoleFilter != null) ...[
+                            if (_selectedRoleFilter != null || _showDeactivatedOnly) ...[
                               InkWell(
-                                onTap: () => setState(() => _selectedRoleFilter = null),
-                                child: const Padding(
-                                  padding: EdgeInsets.symmetric(horizontal: 2.0),
-                                  child: Icon(Icons.close, size: 16, color: AppColors.primary),
+                                onTap: () => setState(() {
+                                  _selectedRoleFilter = null;
+                                  _showDeactivatedOnly = false;
+                                }),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 2.0),
+                                  child: Icon(
+                                    Icons.close,
+                                    size: 16,
+                                    color: _showDeactivatedOnly
+                                        ? AppColors.error
+                                        : AppColors.primary,
+                                  ),
                                 ),
                               ),
                             ] else
@@ -455,18 +574,23 @@ class _UserManagementScreenState extends ConsumerState<UserManagementScreen> {
                             const Icon(Icons.person_search, size: 48, color: AppColors.textDisabled),
                             const SizedBox(height: 12),
                             Text(
-                              _selectedRoleFilter != null
-                                  ? 'No users found with role "${_selectedRoleFilter?.displayName}"'
-                                  : 'No users found matching your search',
+                              _showDeactivatedOnly
+                                  ? 'No deactivated accounts found'
+                                  : (_selectedRoleFilter != null
+                                      ? 'No users found with role "${_selectedRoleFilter?.displayName}"'
+                                      : 'No users found matching your search'),
                               style: const TextStyle(color: AppColors.textSecondary, fontFamily: 'Inter'),
                             ),
-                            if (_selectedRoleFilter != null || _searchQuery.isNotEmpty) ...[
+                            if (_selectedRoleFilter != null ||
+                                _showDeactivatedOnly ||
+                                _searchQuery.isNotEmpty) ...[
                               const SizedBox(height: 8),
                               TextButton(
                                 onPressed: () {
                                   _searchController.clear();
                                   setState(() {
                                     _selectedRoleFilter = null;
+                                    _showDeactivatedOnly = false;
                                     _searchQuery = '';
                                   });
                                 },
@@ -590,11 +714,18 @@ class _UserManagementScreenState extends ConsumerState<UserManagementScreen> {
 
   Future<void> _toggleActive(Profile user) async {
     final supabase = ref.read(supabaseClientProvider);
+    final nextActive = !user.isActive;
     try {
+      final updateData = <String, dynamic>{'is_active': nextActive};
+      if (nextActive) {
+        updateData['deleted_at'] = null;
+      }
       await supabase
           .from('profiles')
-          .update({'is_active': !user.isActive}).eq('id', user.id);
+          .update(updateData)
+          .eq('id', user.id);
       ref.invalidate(usersListProvider);
+      ref.invalidate(deactivatedStaffUsersProvider);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -742,6 +873,7 @@ class _UserManagementScreenState extends ConsumerState<UserManagementScreen> {
       } catch (_) {}
 
       ref.invalidate(usersListProvider);
+      ref.invalidate(deactivatedStaffUsersProvider);
       ref.invalidate(allUsersProvider);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

@@ -338,10 +338,12 @@ class _PmLedgerTabState extends ConsumerState<PmLedgerTab> {
                           ? (widget.project.siteName as String).trim()
                           : (widget.isPurchase ? 'Vendor' : 'Customer');
                       final pdfBytes =
-                          await PmPdfService.generateFinancialLedgerOnlyPdf(
-                        partyName: partyName,
+                          await PmPdfService.generateProjectLedgerPdf(
+                        project: widget.project,
                         entries: entries,
+                        companyName: activeCompany.name,
                         isPurchase: widget.isPurchase,
+                        financialLedgerOnly: true,
                       );
                       if (context.mounted) {
                         Navigator.of(context).push(
@@ -1626,19 +1628,26 @@ class _AddEditLedgerModalState extends ConsumerState<_AddEditLedgerModal> {
         ref.watch(pmDropdownOptionsProvider('particulars'));
 
     final typesFromDb = paymentTypesAsync.valueOrNull ?? [];
-    final currentTypes = {
-      ..._defaultTypes,
-      ...typesFromDb,
-    }.toList();
+    final currentTypes = (typesFromDb.isNotEmpty
+            ? List<String>.from(typesFromDb)
+            : List<String>.from(_defaultTypes))
+        .toSet()
+        .toList();
+    if (widget.entry != null &&
+        _paymentType.isNotEmpty &&
+        !currentTypes.contains(_paymentType)) {
+      currentTypes.add(_paymentType);
+    }
     if (!currentTypes.contains(_paymentType) && currentTypes.isNotEmpty) {
       _paymentType = currentTypes.first;
     }
 
     final particularsFromDb = particularsAsync.valueOrNull ?? [];
-    final currentParticulars = {
-      ..._defaultParticularsOptions,
-      ...particularsFromDb,
-    }.toList();
+    final currentParticulars = (particularsFromDb.isNotEmpty
+            ? List<String>.from(particularsFromDb)
+            : List<String>.from(_defaultParticularsOptions))
+        .toSet()
+        .toList();
     if (!currentParticulars.contains('Other')) {
       currentParticulars.add('Other');
     }

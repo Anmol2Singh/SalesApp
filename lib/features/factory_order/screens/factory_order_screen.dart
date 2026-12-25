@@ -138,6 +138,7 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
   final Map<int, TextEditingController> _availQtyControllers = {};
   bool _isSavingStoreItems = false;
   bool _isGeneratingStorePdf = false;
+  bool _isEditingStore = false;
 
   // Custom Fields state
   String _customSectionTitle = 'Additional Details';
@@ -223,6 +224,7 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
       await _loadCustomFields();
     } catch (e) {
       if (mounted) {
+        setState(() => _isEditingStore = false);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
               content: Text('Error: $e'), backgroundColor: AppColors.error),
@@ -436,6 +438,7 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
       ref.invalidate(pipelineDetailProvider(widget.pipelineId));
 
       if (mounted) {
+        setState(() => _isEditingStore = false);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
@@ -451,6 +454,7 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
       }
     } catch (e) {
       if (mounted) {
+        setState(() => _isEditingStore = false);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Error: $e'),
@@ -497,6 +501,7 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
           supabase, widget.pipelineId, 'factory_order', true);
       ref.invalidate(pipelineDetailProvider(widget.pipelineId));
       if (mounted) {
+        setState(() => _isEditingStore = false);
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
               content: Text('Factory Order step marked as skipped.')),
@@ -576,6 +581,7 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
       }
     } catch (e) {
       if (mounted) {
+        setState(() => _isEditingStore = false);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Error saving template: $e'),
@@ -1853,7 +1859,7 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
               Align(
                 alignment: Alignment.centerLeft,
                 child: TextButton.icon(
-                  onPressed: _showAddManufacturingItemSheet,
+                  onPressed: _openAddSalesOrderItemsDialog,
                   icon: const Icon(Icons.add, size: 18),
                   label: const Text('Add Item to Manufacture'),
                 ),
@@ -2174,6 +2180,190 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
   String _fmtQty(double q) =>
       q == q.roundToDouble() ? q.toInt().toString() : q.toStringAsFixed(2);
 
+  Future<void> _openAddSalesOrderItemsDialog() async {
+    String normKey(String raw) => raw
+        .toLowerCase()
+        .replaceAll('z', 's')
+        .replaceAll(RegExp(r'[^a-z0-9]'), '');
+
+    final existingKeys =
+        _items.map((it) => normKey(it.itemName)).where((k) => k.isNotEmpty).toSet();
+
+    final soItems = (_pipeline?.salesOrder?.lineItems ?? const [])
+        .where((it) =>
+            it.description.trim().isNotEmpty &&
+            it.qty > 0 &&
+            !existingKeys.contains(normKey(it.description)))
+        .toList();
+
+    if (soItems.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('All Sales Order line items have already been added.'),
+          backgroundColor: AppColors.info,
+        ),
+      );
+      return;
+    }
+
+    final selectedIndices = <int>{};
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => Dialog(
+          backgroundColor: Colors.white,
+          insetPadding:
+              const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 460, maxHeight: 540),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 16, 12, 12),
+                  child: Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: AppColors.primary.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: const Icon(Icons.playlist_add_check_rounded,
+                            size: 20, color: AppColors.primary),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Add Sales Order Items',
+                              style: TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                                color: AppColors.textPrimary,
+                              ),
+                            ),
+                            Text(
+                              '${soItems.length} Sales Order line item(s)',
+                              style: const TextStyle(
+                                fontFamily: 'Inter',
+                                fontSize: 12,
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close, size: 20),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => Navigator.pop(ctx, false),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1, color: AppColors.border),
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 8),
+                    itemCount: soItems.length,
+                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    itemBuilder: (_, idx) {
+                      final soItem = soItems[idx];
+                      final isChecked = selectedIndices.contains(idx);
+                      final qtyText = soItem.qty == soItem.qty.roundToDouble()
+                          ? soItem.qty.toInt().toString()
+                          : soItem.qty.toString();
+                      return CheckboxListTile(
+                        dense: true,
+                        controlAffinity: ListTileControlAffinity.leading,
+                        activeColor: AppColors.primary,
+                        value: isChecked,
+                        title: Text(
+                          soItem.description,
+                          style: const TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                        subtitle: Text(
+                          'Qty: $qtyText ${soItem.uom}',
+                          style: const TextStyle(
+                            fontFamily: 'Inter',
+                            fontSize: 12,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                        onChanged: (checked) {
+                          setDialogState(() {
+                            if (checked == true) {
+                              selectedIndices.add(idx);
+                            } else {
+                              selectedIndices.remove(idx);
+                            }
+                          });
+                        },
+                      );
+                    },
+                  ),
+                ),
+                const Divider(height: 1, color: AppColors.border),
+                Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx, false),
+                        child: const Text('Cancel'),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton.icon(
+                        onPressed: () => Navigator.pop(ctx, true),
+                        icon: const Icon(Icons.check, size: 16),
+                        label: Text('Add Selected (${selectedIndices.length})'),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: AppColors.primary,
+                          foregroundColor: Colors.white,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (confirmed != true || selectedIndices.isEmpty || !mounted) return;
+
+    setState(() {
+      for (int i = 0; i < soItems.length; i++) {
+        if (!selectedIndices.contains(i)) continue;
+        final soItem = soItems[i];
+        _items.add(FactoryOrderItem(
+          itemName: soItem.description,
+          qty: soItem.qty,
+          remarks: soItem.remark,
+        ));
+      }
+    });
+  }
+
   void _buildStoreItemsFromBoqs(
     List<Map<String, dynamic>> boqRows,
     List<FactoryStoreItem> existingSaved,
@@ -2271,10 +2461,71 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
     }
 
     final balanceCount = _storeItems.where((i) => i.balanceQty > 0).length;
+    final storeConfirmed = _existingOrder?.storeBalanceConfirmed == true;
+    final allowStoreEdit = canEdit && (!storeConfirmed || _isEditingStore);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (canEdit && storeConfirmed) ...[
+          Container(
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: _isEditingStore
+                  ? const Color(0xFFFFFBEB)
+                  : AppColors.surface,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: _isEditingStore
+                    ? AppColors.warning
+                    : AppColors.border,
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  _isEditingStore ? Icons.edit_note : Icons.lock_outline,
+                  size: 18,
+                  color: _isEditingStore
+                      ? AppColors.warning
+                      : AppColors.textSecondary,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _isEditingStore
+                        ? 'Editing Store Items'
+                        : 'Store items are saved',
+                    style: const TextStyle(
+                      fontFamily: 'Inter',
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                ),
+                _isEditingStore
+                    ? TextButton(
+                        onPressed: () =>
+                            setState(() => _isEditingStore = false),
+                        child: const Text('Cancel'),
+                      )
+                    : FilledButton.tonalIcon(
+                        onPressed: () =>
+                            setState(() => _isEditingStore = true),
+                        icon: const Icon(Icons.edit_outlined, size: 16),
+                        label: const Text('Edit'),
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 6),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      ),
+              ],
+            ),
+          ),
+        ],
         Container(
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
@@ -2451,7 +2702,7 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
                     ),
                   ),
                   value: item.isAvailable,
-                  onChanged: !canEdit
+                  onChanged: !allowStoreEdit
                       ? null
                       : (checked) {
                           setState(() {
@@ -2474,7 +2725,7 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
                 if (item.isAvailable) ...[
                   TextFormField(
                     controller: ctrl,
-                    enabled: canEdit,
+                    enabled: allowStoreEdit,
                     keyboardType:
                         const TextInputType.numberWithOptions(decimal: true),
                     decoration: InputDecoration(
@@ -2524,7 +2775,7 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
             ),
           ),
         ],
-        if (canEdit)
+        if (allowStoreEdit)
           ElevatedButton.icon(
             onPressed: (_isSavingStoreItems || _isGeneratingStorePdf)
                 ? null
@@ -2621,6 +2872,7 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
       ref.invalidate(pipelineDetailProvider(widget.pipelineId));
 
       if (mounted) {
+        setState(() => _isEditingStore = false);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
@@ -2636,6 +2888,7 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
       await _previewStoreItemsPdf();
     } catch (e) {
       if (mounted) {
+        setState(() => _isEditingStore = false);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Error saving store items: $e'),

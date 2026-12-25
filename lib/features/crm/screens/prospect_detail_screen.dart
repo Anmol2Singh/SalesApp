@@ -12,6 +12,7 @@ import '../data/models/prospect_model.dart';
 import '../providers/crm_providers.dart';
 import '../../../core/services/record_edit_permissions.dart';
 import '../widgets/crm_delete_dialog.dart';
+import '../widgets/prospect_communication_section.dart';
 import '../widgets/product_combo_selector.dart';
 
 class ProspectDetailScreen extends ConsumerStatefulWidget {
@@ -749,6 +750,7 @@ class _ProspectDetailScreenState extends ConsumerState<ProspectDetailScreen> {
                 ),
               ),
             ],
+            ProspectCommunicationSection(prospect: prospect),
             ],
           ),
         ),

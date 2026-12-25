@@ -205,6 +205,65 @@ class WorkProgressService {
     });
   }
 
+  /// Saves a Delivery Challan from any combination of sources (Store, BOQ Company,
+  /// BOQ Customer, Sales Order) into pipeline work progress metadata.
+  /// Uses the atomic store RPC when purely a confirmed store challan; otherwise
+  /// persists safely into `sales_pipelines.notes`.
+  static Future<void> saveAnyDeliveryChallan(
+    SupabaseClient supabase,
+    SalesPipeline pipeline,
+    Map<String, dynamic> challanData, {
+    required bool isEditing,
+  }) async {
+    final isPureStore = challanData['source'] == 'store_purchase' &&
+        pipeline.factoryOrder?.storeBalanceConfirmed == true;
+    if (isPureStore) {
+      try {
+        await saveStoreDeliveryChallan(
+          supabase,
+          pipeline,
+          challanData,
+          isEditing: isEditing,
+        );
+        return;
+      } catch (_) {
+        // Fall through to safe metadata update below if RPC rejects/unavailable
+      }
+    }
+
+    final res = await supabase
+        .from('sales_pipelines')
+        .select('notes')
+        .eq('id', pipeline.id)
+        .maybeSingle();
+    final currentNotes = res?['notes']?.toString() ?? '';
+    final meta = _extractMetaFromNotes(currentNotes);
+    final list = List<Map<String, dynamic>>.from(
+      (meta['delivery_challans'] as List? ?? const [])
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e)),
+    );
+
+    if (isEditing) {
+      final idx = list.indexWhere((c) => sameChallan(c, challanData));
+      if (idx != -1) {
+        list[idx] = challanData;
+      } else {
+        list.add(challanData);
+      }
+    } else {
+      list.add(challanData);
+    }
+
+    meta['delivery_challans'] = list;
+    final tag = '$_wpTagPrefix${jsonEncode(meta)}$_wpTagSuffix';
+    final updatedNotes = _replaceWorkProgressTag(currentNotes, tag);
+    await supabase
+        .from('sales_pipelines')
+        .update({'notes': updatedNotes})
+        .eq('id', pipeline.id);
+  }
+
   /// Updates specific sub-track statuses (Factory / Site)
   static Future<void> updateTrackStatus(
     SupabaseClient supabase,
@@ -2055,8 +2114,9 @@ class _WorkProgressBoxState extends ConsumerState<WorkProgressBox> {
     // BOQ -> Ready -> Dispatched
     final bool factoryBoqDone = pipeline.boq != null &&
         (pipeline.boq!.items.any((i) => i.scope == 'company') || pipeline.boq!.isSubmitted || pipeline.boq!.items.isNotEmpty);
-    final bool factoryOrderReady = meta['factory_ready'] == true ||
-        (pipeline.factoryOrder != null &&
+    final bool factoryOrderReady = meta.containsKey('factory_ready')
+        ? meta['factory_ready'] == true
+        : (pipeline.factoryOrder != null &&
             (pipeline.factoryOrder!.status == FactoryOrderStatus.completed ||
                 pipeline.factoryOrder!.status == FactoryOrderStatus.inProduction));
     final bool factoryDispatched = meta['factory_dispatched'] == true;
@@ -2070,8 +2130,9 @@ class _WorkProgressBoxState extends ConsumerState<WorkProgressBox> {
     // BOQ -> Ready -> Dispatched
     final bool siteBoqDone = pipeline.boq != null &&
         (pipeline.boq!.items.any((i) => i.scope == 'customer') || pipeline.boq!.extraFields.isNotEmpty || pipeline.boq!.isSubmitted);
-    final bool siteReady = meta['site_ready'] == true ||
-        (pipeline.purchaseOrder != null &&
+    final bool siteReady = meta.containsKey('site_ready')
+        ? meta['site_ready'] == true
+        : (pipeline.purchaseOrder != null &&
             (pipeline.purchaseOrder!.status == PurchaseOrderStatus.ordered ||
                 pipeline.purchaseOrder!.status == PurchaseOrderStatus.received));
     final bool siteDispatched = meta['site_dispatched'] == true || deliveryChallans.isNotEmpty;

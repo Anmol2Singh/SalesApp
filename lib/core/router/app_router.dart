@@ -85,6 +85,7 @@ import '../../features/project_manager/presentation/screens/pm_filter_screen.dar
 import '../../features/dashboard/screens/product_interests_screen.dart';
 import '../../features/project_manager/presentation/screens/pm_quick_call_remark_screen.dart';
 import '../../features/project_manager/presentation/screens/pm_daily_transactions_screen.dart';
+import '../../features/project_manager/presentation/screens/pm_loan_accounts_screen.dart';
 import '../../features/assigned_work/presentation/screens/assigned_work_screen.dart';
 import '../widgets/app_not_found_screen.dart';
 import '../../features/sales_order/screens/sales_order_resolver_screen.dart';
@@ -172,6 +173,7 @@ class AppRoutes {
   static const String pmQuickCallRemark = '/pm/quick-call-remark';
   static const String pmFilter = '/pm/filter';
   static const String pmDailyTransactions = '/pm/daily-transactions';
+  static const String pmLoanAccounts = '/pm/loan-accounts';
   static const String productInterests = '/product-interests';
   static const String userActivityReport = '/reports/activity';
   static const String customerReport = '/reports/customer';
@@ -616,6 +618,10 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: AppRoutes.pmDailyTransactions,
             builder: (context, state) => const PmDailyTransactionsScreen(),
+          ),
+          GoRoute(
+            path: AppRoutes.pmLoanAccounts,
+            builder: (context, state) => const PmLoanAccountsScreen(),
           ),
           GoRoute(
             path: AppRoutes.assignedWork,

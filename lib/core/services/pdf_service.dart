@@ -2098,7 +2098,7 @@ class PdfService {
           companyPhone: resolvedConfig['company_phone'] as String? ?? '',
           companyEmail: resolvedConfig['company_email'] as String? ?? '',
           companyGst: resolvedConfig['company_gst'] as String? ?? '',
-          docTitle: 'MATERIAL REQUISITION',
+          docTitle: 'PURCHASE ORDER',
           docNumber: purchaseOrder.poNumber,
           docDate: purchaseOrder.createdAt,
           status: purchaseOrder.status.displayName,
@@ -2152,6 +2152,334 @@ class PdfService {
               style: pw.TextStyle(fontSize: 10),
             ),
           ],
+        ],
+      ),
+    );
+
+    return pdf.save();
+  }
+
+  /// Generates a clean Purchase Status Report PDF showing items that are
+  /// Purchased (with qty), Not Available, or Pending across one or more POs.
+  static Future<Uint8List> generatePurchaseStatusReportPdf({
+    required List<PurchaseOrder> purchaseOrders,
+    required Customer customer,
+    required Product product,
+    required Map<String, dynamic> templateConfig,
+    String docTitle = 'PURCHASE STATUS REPORT',
+  }) async {
+    final resolvedConfig =
+        await resolveTemplateConfig(templateConfig, product: product);
+    final logoUrl = resolvedConfig['logo_url'] as String?;
+    final logoImage = await _fetchLogo(logoUrl);
+    final generatedByName = await resolveCurrentUserName();
+
+    final rows = <({
+      String poNumber,
+      String vendorName,
+      PoItem item,
+    })>[];
+    int purchasedCount = 0;
+    int notAvailableCount = 0;
+    int pendingCount = 0;
+
+    for (final po in purchaseOrders) {
+      final vendor = po.vendorDetails.vendorName.isNotEmpty
+          ? po.vendorDetails.vendorName
+          : 'Vendor';
+      for (final item in po.items) {
+        rows.add((poNumber: po.poNumber, vendorName: vendor, item: item));
+        if (item.notAvailable) {
+          notAvailableCount++;
+        } else if (item.purchasedQty >= item.qty - 0.000000001 &&
+            item.purchasedQty > 0) {
+          purchasedCount++;
+        } else {
+          pendingCount++;
+        }
+      }
+    }
+
+    final showPoCol = purchaseOrders.length > 1;
+    final refNo = purchaseOrders.length == 1
+        ? purchaseOrders.first.poNumber
+        : '${purchaseOrders.length} POs Combined';
+
+    pw.Widget kpiBox(String label, String value, PdfColor color, PdfColor bg) {
+      return pw.Expanded(
+        child: pw.Container(
+          padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          decoration: pw.BoxDecoration(
+            color: bg,
+            borderRadius: const pw.BorderRadius.all(pw.Radius.circular(6)),
+            border: pw.Border.all(color: color, width: 0.6),
+          ),
+          child: pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              pw.Text(
+                label.toUpperCase(),
+                style: pw.TextStyle(
+                  fontSize: 7.5,
+                  fontWeight: pw.FontWeight.bold,
+                  color: color,
+                ),
+              ),
+              pw.SizedBox(height: 2),
+              pw.Text(
+                value,
+                style: pw.TextStyle(
+                  fontSize: 13,
+                  fontWeight: pw.FontWeight.bold,
+                  color: color,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final pdf = pw.Document();
+    pdf.addPage(
+      pw.MultiPage(
+        pageFormat: PdfPageFormat.a4,
+        margin: const pw.EdgeInsets.all(32),
+        header: (context) => _buildHeader(
+          companyName: resolvedConfig['company_name'] as String? ??
+              'INSIYA SOLAR INDUSTRY',
+          companyAddress: resolvedConfig['company_address'] as String? ?? '',
+          companyPhone: resolvedConfig['company_phone'] as String? ?? '',
+          companyEmail: resolvedConfig['company_email'] as String? ?? '',
+          companyGst: resolvedConfig['company_gst'] as String? ?? '',
+          docTitle: docTitle,
+          docNumber: refNo,
+          docDate: DateTime.now(),
+          status: pendingCount == 0 && rows.isNotEmpty ? 'Completed' : 'Summary',
+          logoImage: logoImage,
+        ),
+        footer: (context) => _buildFooter(
+          resolvedConfig['footer_text'] as String? ??
+              'Thank you for your business.',
+          context.pageNumber,
+          context.pagesCount,
+          generatedBy: generatedByName,
+        ),
+        build: (context) => [
+          pw.Container(
+            padding: const pw.EdgeInsets.all(10),
+            decoration: pw.BoxDecoration(
+              color: PdfColors.grey100,
+              borderRadius: const pw.BorderRadius.all(pw.Radius.circular(6)),
+              border: pw.Border.all(color: PdfColors.grey300, width: 0.6),
+            ),
+            child: pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              children: [
+                pw.Expanded(
+                  child: pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    children: [
+                      pw.Text(
+                        'Customer: ${_cleanText(customer.companyName)}',
+                        style: pw.TextStyle(
+                            fontSize: 10.5, fontWeight: pw.FontWeight.bold),
+                      ),
+                      pw.SizedBox(height: 2),
+                      pw.Text(
+                        'Product: ${_cleanText(product.name)}',
+                        style: const pw.TextStyle(
+                            fontSize: 9.5, color: PdfColors.grey700),
+                      ),
+                    ],
+                  ),
+                ),
+                if (!showPoCol && purchaseOrders.isNotEmpty)
+                  pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.end,
+                    children: [
+                      pw.Text(
+                        'Vendor: ${_cleanText(purchaseOrders.first.vendorDetails.vendorName)}',
+                        style: pw.TextStyle(
+                            fontSize: 10, fontWeight: pw.FontWeight.bold),
+                      ),
+                      if ((purchaseOrders.first.vendorDetails.phone ?? '')
+                          .trim()
+                          .isNotEmpty)
+                        pw.Text(
+                          _cleanText(purchaseOrders.first.vendorDetails.phone!),
+                          style: const pw.TextStyle(
+                              fontSize: 9, color: PdfColors.grey700),
+                        ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+          pw.SizedBox(height: 12),
+          pw.Row(
+            children: [
+              kpiBox('Total Items', '${rows.length}',
+                  const PdfColor.fromInt(0xFF1E3A5F),
+                  const PdfColor.fromInt(0xFFF1F5F9)),
+              pw.SizedBox(width: 8),
+              kpiBox('Purchased', '$purchasedCount',
+                  const PdfColor.fromInt(0xFF15803D),
+                  const PdfColor.fromInt(0xFFDCFCE7)),
+              pw.SizedBox(width: 8),
+              kpiBox('Not Available', '$notAvailableCount',
+                  const PdfColor.fromInt(0xFFBE123C),
+                  const PdfColor.fromInt(0xFFFFE4E6)),
+              pw.SizedBox(width: 8),
+              kpiBox('Pending', '$pendingCount',
+                  const PdfColor.fromInt(0xFFB45309),
+                  const PdfColor.fromInt(0xFFFEF3C7)),
+            ],
+          ),
+          pw.SizedBox(height: 14),
+          _buildSectionTitle('Purchased & Not Available Items'),
+          pw.SizedBox(height: 8),
+          pw.Table(
+            border: pw.TableBorder.all(color: PdfColors.grey300, width: 0.6),
+            columnWidths: showPoCol
+                ? {
+                    0: const pw.FixedColumnWidth(24),
+                    1: const pw.FlexColumnWidth(2.6),
+                    2: const pw.FlexColumnWidth(1.9),
+                    3: const pw.FixedColumnWidth(42),
+                    4: const pw.FixedColumnWidth(48),
+                    5: const pw.FixedColumnWidth(58),
+                    6: const pw.FixedColumnWidth(76),
+                  }
+                : {
+                    0: const pw.FixedColumnWidth(26),
+                    1: const pw.FlexColumnWidth(3.2),
+                    2: const pw.FixedColumnWidth(48),
+                    3: const pw.FixedColumnWidth(56),
+                    4: const pw.FixedColumnWidth(68),
+                    5: const pw.FixedColumnWidth(84),
+                  },
+            children: [
+              pw.TableRow(
+                decoration:
+                    const pw.BoxDecoration(color: PdfColor.fromInt(0xFF1E3A5F)),
+                children: [
+                  for (final h in [
+                    '#',
+                    'Description',
+                    if (showPoCol) 'Vendor / PO',
+                    'Unit',
+                    'Req Qty',
+                    'Purchased Qty',
+                    'Status',
+                  ])
+                    pw.Padding(
+                      padding: const pw.EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 7),
+                      child: pw.Text(
+                        h,
+                        style: pw.TextStyle(
+                          fontSize: 8.5,
+                          fontWeight: pw.FontWeight.bold,
+                          color: PdfColors.white,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              ...rows.asMap().entries.map((entry) {
+                final idx = entry.key;
+                final r = entry.value;
+                final it = r.item;
+                final isNotAvail = it.notAvailable;
+                final isPurchased = !isNotAvail && it.purchasedQty > 0;
+                final isFull =
+                    isPurchased && it.purchasedQty >= it.qty - 0.000000001;
+                final statusLabel = isNotAvail
+                    ? 'Not Available'
+                    : (isFull
+                        ? 'Purchased'
+                        : (isPurchased ? 'Partial' : 'Pending'));
+                final statusColor = isNotAvail
+                    ? const PdfColor.fromInt(0xFFBE123C)
+                    : (isFull
+                        ? const PdfColor.fromInt(0xFF15803D)
+                        : const PdfColor.fromInt(0xFFB45309));
+                final rowBg = isNotAvail
+                    ? const PdfColor.fromInt(0xFFFFF1F2)
+                    : (idx.isOdd ? PdfColors.grey50 : PdfColors.white);
+
+                return pw.TableRow(
+                  decoration: pw.BoxDecoration(color: rowBg),
+                  children: [
+                    pw.Padding(
+                      padding: const pw.EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 6),
+                      child: pw.Text('${idx + 1}',
+                          style: const pw.TextStyle(fontSize: 8.5)),
+                    ),
+                    pw.Padding(
+                      padding: const pw.EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 6),
+                      child: pw.Text(_cleanText(it.description),
+                          style: pw.TextStyle(
+                              fontSize: 8.5, fontWeight: pw.FontWeight.bold)),
+                    ),
+                    if (showPoCol)
+                      pw.Padding(
+                        padding: const pw.EdgeInsets.symmetric(
+                            horizontal: 6, vertical: 6),
+                        child: pw.Text(
+                          '${_cleanText(r.vendorName)}\n${_cleanText(r.poNumber)}',
+                          style: const pw.TextStyle(
+                              fontSize: 7.5, color: PdfColors.grey700),
+                        ),
+                      ),
+                    pw.Padding(
+                      padding: const pw.EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 6),
+                      child: pw.Text(_cleanText(it.unit),
+                          style: const pw.TextStyle(fontSize: 8.5)),
+                    ),
+                    pw.Padding(
+                      padding: const pw.EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 6),
+                      child: pw.Text(_formatPurchaseQuantity(it.qty),
+                          style: const pw.TextStyle(fontSize: 8.5)),
+                    ),
+                    pw.Padding(
+                      padding: const pw.EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 6),
+                      child: pw.Text(
+                        isNotAvail
+                            ? '0'
+                            : _formatPurchaseQuantity(it.purchasedQty),
+                        style: pw.TextStyle(
+                          fontSize: 8.5,
+                          fontWeight: pw.FontWeight.bold,
+                          color: isPurchased
+                              ? const PdfColor.fromInt(0xFF15803D)
+                              : PdfColors.grey700,
+                        ),
+                      ),
+                    ),
+                    pw.Padding(
+                      padding: const pw.EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 6),
+                      child: pw.Text(
+                        statusLabel,
+                        style: pw.TextStyle(
+                          fontSize: 8.5,
+                          fontWeight: pw.FontWeight.bold,
+                          color: statusColor,
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              }),
+            ],
+          ),
         ],
       ),
     );
@@ -2399,15 +2727,24 @@ class PdfService {
   }
 
   static pw.Widget _buildFactoryItemsTable(List<FactoryOrderItem> items) {
+    final totalQty = items.fold<double>(0, (sum, it) => sum + it.qty);
+    String fmt(double q) =>
+        q == q.roundToDouble() ? q.toInt().toString() : q.toStringAsFixed(2);
     return pw.Table(
       border: pw.TableBorder.all(color: PdfColors.grey300, width: 0.5),
+      columnWidths: {
+        0: const pw.FixedColumnWidth(28),
+        1: const pw.FlexColumnWidth(4),
+        2: const pw.FixedColumnWidth(72),
+      },
       children: [
         pw.TableRow(
           decoration:
               const pw.BoxDecoration(color: PdfColor.fromInt(0xFF1E3A5F)),
-          children: ['Item Name', 'Qty']
+          children: ['#', 'Item Name', 'Qty']
               .map((h) => pw.Padding(
-                    padding: const pw.EdgeInsets.all(5),
+                    padding: const pw.EdgeInsets.symmetric(
+                        horizontal: 6, vertical: 6),
                     child: pw.Text(_cleanText(h),
                         style: pw.TextStyle(
                             color: PdfColors.white,
@@ -2423,17 +2760,39 @@ class PdfService {
             decoration: pw.BoxDecoration(
                 color: i.isEven ? PdfColors.grey50 : PdfColors.white),
             children: [
+              '${i + 1}',
               item.itemName,
-              item.qty.toInt().toString(),
+              fmt(item.qty),
             ]
                 .map((v) => pw.Padding(
-                      padding: const pw.EdgeInsets.all(5),
+                      padding: const pw.EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 5),
                       child: pw.Text(_cleanText(v),
                           style: const pw.TextStyle(fontSize: 9)),
                     ))
                 .toList(),
           );
         }),
+        pw.TableRow(
+          decoration: const pw.BoxDecoration(color: PdfColors.grey100),
+          children: [
+            pw.SizedBox(),
+            pw.Padding(
+              padding:
+                  const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+              child: pw.Text('Total Qty',
+                  style: pw.TextStyle(
+                      fontSize: 9, fontWeight: pw.FontWeight.bold)),
+            ),
+            pw.Padding(
+              padding:
+                  const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+              child: pw.Text(fmt(totalQty),
+                  style: pw.TextStyle(
+                      fontSize: 9, fontWeight: pw.FontWeight.bold)),
+            ),
+          ],
+        ),
       ],
     );
   }

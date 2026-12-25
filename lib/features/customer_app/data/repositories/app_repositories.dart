@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:salesapp/core/services/auth_service.dart';
 import 'package:salesapp/core/services/customer_contact_check.dart';
+import 'package:salesapp/features/customer_app/data/providers/admin_impersonation_provider.dart';
 
 abstract class AuthRepository {
   Stream<String?> get authStateChanges;
@@ -418,6 +419,7 @@ class MockCustomerRepository implements CustomerRepository {
 
   @override
   Future<void> renewAmc(String productId) async {
+    ImpersonationSession.ensureWritable();
     await Future.delayed(const Duration(milliseconds: 1500));
     final index = _mockProducts.indexWhere((prod) => prod.productId == productId);
     if (index != -1) {
@@ -621,6 +623,11 @@ class SupabaseAuthRepository implements AuthRepository {
 
   @override
   Future<void> logout() async {
+    // Never sign out the admin's real Supabase session while previewing a customer.
+    if (ImpersonationSession.isActive) {
+      ImpersonationSession.current = null;
+      return;
+    }
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.remove('customer_session_uid');
@@ -638,6 +645,43 @@ class SupabaseAuthRepository implements AuthRepository {
 
   @override
   Future<Map<String, dynamic>> getUserProfile() async {
+    final imp = ImpersonationSession.current;
+    if (imp != null) {
+      try {
+        final customer = await _supabase
+            .from('customers')
+            .select()
+            .eq('id', imp.customerId)
+            .maybeSingle();
+        if (customer != null) {
+          final name = (customer['customer_name'] ??
+                  customer['contact_person'] ??
+                  imp.name)
+              .toString();
+          return {
+            'name': name,
+            'phone': customer['phone'] ?? imp.phone,
+            'email': customer['email'] ?? imp.email,
+            'avatarUrl':
+                'https://api.dicebear.com/7.x/adventurer/svg?seed=${name.replaceAll(' ', '')}',
+            'savedAddresses': [customer['address'] ?? '']
+                .where((addr) => (addr as String).isNotEmpty)
+                .toList(),
+            'preferenceSettings': {'push': true, 'sms': true, 'email': false},
+          };
+        }
+      } catch (_) {}
+      return {
+        'name': imp.name,
+        'phone': imp.phone,
+        'email': imp.email,
+        'avatarUrl':
+            'https://api.dicebear.com/7.x/adventurer/svg?seed=${imp.name.replaceAll(' ', '')}',
+        'savedAddresses': <String>[],
+        'preferenceSettings': {'push': true, 'sms': true, 'email': false},
+      };
+    }
+
     final uid = currentUid;
     if (uid == null) return {};
 
@@ -736,6 +780,16 @@ class SupabaseAuthRepository implements AuthRepository {
     required String email,
     required List<String> addresses,
   }) async {
+    ImpersonationSession.ensureWritable();
+    final imp = ImpersonationSession.current;
+    if (imp != null) {
+      await _supabase
+          .from('customers')
+          .update({'customer_name': name, 'email': email})
+          .eq('id', imp.customerId);
+      return;
+    }
+
     final uid = currentUid;
     if (uid == null) return;
 
@@ -771,6 +825,11 @@ class SupabaseCustomerRepository implements CustomerRepository {
 
   // Viewing products, bookings or invoices must never register a new customer.
   Future<String> _resolveCustomerId({bool createIfMissing = false}) async {
+    final imp = ImpersonationSession.current;
+    if (imp != null && imp.customerId.isNotEmpty) {
+      return imp.customerId;
+    }
+
     // 1. Check customer portal session phone first
     String? phone = SupabaseAuthRepository.loggedInPhone;
     String? email;
@@ -853,12 +912,15 @@ class SupabaseCustomerRepository implements CustomerRepository {
 
   @override
   Future<List<Product>> getProducts() async {
+    final imp = ImpersonationSession.current;
     final prefs = await SharedPreferences.getInstance();
-    final owner = prefs.getString('customer_session_uid') ?? _supabase.auth.currentUser?.id;
+    final owner = imp?.customerId ??
+        prefs.getString('customer_session_uid') ??
+        _supabase.auth.currentUser?.id;
     if (owner == null || owner.isEmpty) return [];
     final cacheKey = 'customer_cached_products_json_$owner';
-    var cached = cachedProductsFor(owner);
-    if (cached == null) {
+    var cached = imp != null ? null : cachedProductsFor(owner);
+    if (cached == null && imp == null) {
       try {
         final raw = prefs.getString(cacheKey);
         if (raw != null) {
@@ -870,53 +932,62 @@ class SupabaseCustomerRepository implements CustomerRepository {
     }
 
     try {
-      String? sessionPhone = SupabaseAuthRepository.loggedInPhone;
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        sessionPhone = prefs.getString('customer_session_phone') ?? sessionPhone;
-        final sessionUid = prefs.getString('customer_session_uid');
-        if ((sessionPhone == null || sessionPhone.isEmpty) && sessionUid != null && sessionUid.startsWith('mock-user-')) {
-          sessionPhone = sessionUid.replaceAll('mock-user-', '');
-        }
-      } catch (_) {}
+      String? sessionPhone = imp?.phone ?? SupabaseAuthRepository.loggedInPhone;
+      if (imp == null) {
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          sessionPhone = prefs.getString('customer_session_phone') ?? sessionPhone;
+          final sessionUid = prefs.getString('customer_session_uid');
+          if ((sessionPhone == null || sessionPhone.isEmpty) && sessionUid != null && sessionUid.startsWith('mock-user-')) {
+            sessionPhone = sessionUid.replaceAll('mock-user-', '');
+          }
+        } catch (_) {}
 
-      if (sessionPhone == null || sessionPhone.isEmpty) {
-        final currentAuthUser = _supabase.auth.currentUser;
-        sessionPhone = currentAuthUser?.phone ?? currentAuthUser?.userMetadata?['phone']?.toString();
-        if (sessionPhone != null && sessionPhone.isNotEmpty) {
-          SupabaseAuthRepository.loggedInPhone = sessionPhone;
+        if (sessionPhone == null || sessionPhone.isEmpty) {
+          final currentAuthUser = _supabase.auth.currentUser;
+          sessionPhone = currentAuthUser?.phone ?? currentAuthUser?.userMetadata?['phone']?.toString();
+          if (sessionPhone != null && sessionPhone.isNotEmpty) {
+            SupabaseAuthRepository.loggedInPhone = sessionPhone;
+          }
         }
       }
 
       String cleanDigits = (sessionPhone ?? '').replaceAll(RegExp(r'\D'), '');
 
-      String? userEmail = _supabase.auth.currentUser?.email?.trim().toLowerCase();
+      String? userEmail = imp != null
+          ? imp.email.trim().toLowerCase()
+          : _supabase.auth.currentUser?.email?.trim().toLowerCase();
 
-      try {
-        final currentUid = _supabase.auth.currentUser?.id;
-        if (currentUid != null && !currentUid.startsWith('mock-user-')) {
-          var profile = await _supabase
-              .from('customer_profiles')
-              .select('full_name, email, phone')
-              .eq('id', currentUid)
-              .maybeSingle();
-          profile ??= await _supabase
-                .from('profiles')
+      if (imp == null) {
+        try {
+          final currentUid = _supabase.auth.currentUser?.id;
+          if (currentUid != null && !currentUid.startsWith('mock-user-')) {
+            var profile = await _supabase
+                .from('customer_profiles')
                 .select('full_name, email, phone')
                 .eq('id', currentUid)
                 .maybeSingle();
-          if (profile != null) {
-            userEmail = (profile['email'] as String?)?.trim().toLowerCase() ?? userEmail;
+            profile ??= await _supabase
+                  .from('profiles')
+                  .select('full_name, email, phone')
+                  .eq('id', currentUid)
+                  .maybeSingle();
+            if (profile != null) {
+              userEmail = (profile['email'] as String?)?.trim().toLowerCase() ?? userEmail;
 
-            final pPhone = (profile['phone'] as String?)?.replaceAll(RegExp(r'\D'), '');
-            if (cleanDigits.isEmpty && pPhone != null && pPhone.isNotEmpty) {
-              cleanDigits = pPhone;
+              final pPhone = (profile['phone'] as String?)?.replaceAll(RegExp(r'\D'), '');
+              if (cleanDigits.isEmpty && pPhone != null && pPhone.isNotEmpty) {
+                cleanDigits = pPhone;
+              }
             }
           }
-        }
-      } catch (_) {}
+        } catch (_) {}
+      }
 
       final allCustomerIds = <String>{};
+      if (imp != null && imp.customerId.isNotEmpty) {
+        allCustomerIds.add(imp.customerId);
+      }
       // Include related firm profiles, but never infer ownership from a name
       // or from the part of an email before the @ symbol.
       final key = customerPhoneKey(cleanDigits);
@@ -1398,11 +1469,13 @@ class SupabaseCustomerRepository implements CustomerRepository {
         debugPrint('Error loading old customer products in getProducts: $e');
       }
 
-      _cacheOwner = owner;
-      _cachedProducts = list;
-      try {
-        await prefs.setString(cacheKey, jsonEncode(list.map((p) => p.toJson()).toList()));
-      } catch (_) {}
+      if (imp == null) {
+        _cacheOwner = owner;
+        _cachedProducts = list;
+        try {
+          await prefs.setString(cacheKey, jsonEncode(list.map((p) => p.toJson()).toList()));
+        } catch (_) {}
+      }
 
       return list;
     } catch (e) {
@@ -1413,6 +1486,7 @@ class SupabaseCustomerRepository implements CustomerRepository {
 
   @override
   Future<void> requestAmc({required String packageTitle, String? productId}) async {
+    ImpersonationSession.ensureWritable();
     try {
       final customerId = await _resolveCustomerId(createIfMissing: true);
 
@@ -1542,9 +1616,13 @@ class SupabaseCustomerRepository implements CustomerRepository {
     final seenIds = <String>{};
 
     try {
+      final imp = ImpersonationSession.current;
       final customerId = await _resolveCustomerId();
       final prefs = await SharedPreferences.getInstance();
-      final savedPhone = prefs.getString('customer_session_phone') ?? _supabase.auth.currentUser?.phone ?? '';
+      final savedPhone = imp?.phone ??
+          prefs.getString('customer_session_phone') ??
+          _supabase.auth.currentUser?.phone ??
+          '';
       final cleanCustPhone = savedPhone.replaceAll(RegExp(r'\D'), '');
       final last10CustPhone = cleanCustPhone.length >= 10 ? cleanCustPhone.substring(cleanCustPhone.length - 10) : cleanCustPhone;
 
@@ -1698,54 +1776,61 @@ class SupabaseCustomerRepository implements CustomerRepository {
   @override
   Future<List<Invoice>> getInvoices() async {
     final List<Invoice> allInvoices = [];
+    final imp = ImpersonationSession.current;
 
-    String? sessionPhone = SupabaseAuthRepository.loggedInPhone;
-    String? sessionEmail = _supabase.auth.currentUser?.email;
-    String? sessionName;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      sessionPhone = prefs.getString('customer_session_phone') ?? sessionPhone;
-      final sessionUid = prefs.getString('customer_session_uid');
-      if ((sessionPhone == null || sessionPhone.isEmpty) && sessionUid != null && sessionUid.startsWith('mock-user-')) {
-        sessionPhone = sessionUid.replaceAll('mock-user-', '');
+    String? sessionPhone = imp?.phone ?? SupabaseAuthRepository.loggedInPhone;
+    String? sessionEmail = imp?.email ?? _supabase.auth.currentUser?.email;
+    String? sessionName = imp?.name;
+    if (imp == null) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        sessionPhone = prefs.getString('customer_session_phone') ?? sessionPhone;
+        final sessionUid = prefs.getString('customer_session_uid');
+        if ((sessionPhone == null || sessionPhone.isEmpty) && sessionUid != null && sessionUid.startsWith('mock-user-')) {
+          sessionPhone = sessionUid.replaceAll('mock-user-', '');
+        }
+      } catch (_) {}
+
+      final currentUser = _supabase.auth.currentUser;
+      if (sessionPhone == null || sessionPhone.isEmpty) {
+        sessionPhone = currentUser?.phone ?? currentUser?.userMetadata?['phone']?.toString();
       }
-    } catch (_) {}
 
-    final currentUser = _supabase.auth.currentUser;
-    if (sessionPhone == null || sessionPhone.isEmpty) {
-      sessionPhone = currentUser?.phone ?? currentUser?.userMetadata?['phone']?.toString();
-    }
-
-    try {
-      final currentUid = currentUser?.id;
-      if (currentUid != null && !currentUid.startsWith('mock-user-')) {
-        var profile = await _supabase
-            .from('customer_profiles')
-            .select('full_name, email, phone')
-            .eq('id', currentUid)
-            .maybeSingle();
-        profile ??= await _supabase
-              .from('profiles')
+      try {
+        final currentUid = currentUser?.id;
+        if (currentUid != null && !currentUid.startsWith('mock-user-')) {
+          var profile = await _supabase
+              .from('customer_profiles')
               .select('full_name, email, phone')
               .eq('id', currentUid)
               .maybeSingle();
-        if (profile != null) {
-          sessionEmail = (profile['email'] as String?)?.trim().toLowerCase() ?? sessionEmail;
-          sessionName = (profile['full_name'] as String?)?.trim();
-          final pPhone = (profile['phone'] as String?)?.replaceAll(RegExp(r'\D'), '');
-          if ((sessionPhone == null || sessionPhone.isEmpty) && pPhone != null && pPhone.isNotEmpty) {
-            sessionPhone = pPhone;
+          profile ??= await _supabase
+                .from('profiles')
+                .select('full_name, email, phone')
+                .eq('id', currentUid)
+                .maybeSingle();
+          if (profile != null) {
+            sessionEmail = (profile['email'] as String?)?.trim().toLowerCase() ?? sessionEmail;
+            sessionName = (profile['full_name'] as String?)?.trim();
+            final pPhone = (profile['phone'] as String?)?.replaceAll(RegExp(r'\D'), '');
+            if ((sessionPhone == null || sessionPhone.isEmpty) && pPhone != null && pPhone.isNotEmpty) {
+              sessionPhone = pPhone;
+            }
           }
         }
-      }
-    } catch (_) {}
+      } catch (_) {}
+    }
 
     final cleanDigits = (sessionPhone ?? '').replaceAll(RegExp(r'\D'), '');
     final last10 = cleanDigits.length >= 10 ? cleanDigits.substring(cleanDigits.length - 10) : cleanDigits;
 
     // 1. Resolve Customer IDs
     final allCustomerIds = <String>{};
-    if (currentUser?.id != null) allCustomerIds.add(currentUser!.id);
+    if (imp != null && imp.customerId.isNotEmpty) {
+      allCustomerIds.add(imp.customerId);
+    } else if (_supabase.auth.currentUser?.id != null) {
+      allCustomerIds.add(_supabase.auth.currentUser!.id);
+    }
     try {
       final resolvedId = await _resolveCustomerId();
       if (resolvedId.isNotEmpty) allCustomerIds.add(resolvedId);
@@ -2029,6 +2114,7 @@ class SupabaseCustomerRepository implements CustomerRepository {
 
   @override
   Future<void> createServiceRequest(ServiceRequest request) async {
+    ImpersonationSession.ensureWritable();
     final customerId = await _resolveCustomerId(createIfMissing: true);
 
     final customerProfile = await _supabase.from('customers').select().eq('id', customerId).maybeSingle();
@@ -2083,6 +2169,7 @@ class SupabaseCustomerRepository implements CustomerRepository {
 
   @override
   Future<void> createSupportTicket(SupportTicket ticket) async {
+    ImpersonationSession.ensureWritable();
     // support_tickets unlinked
   }
 
@@ -2092,11 +2179,13 @@ class SupabaseCustomerRepository implements CustomerRepository {
     String text,
     bool isUser,
   ) async {
+    ImpersonationSession.ensureWritable();
     // support_tickets unlinked
   }
 
   @override
   Future<void> payInvoice(String invoiceId) async {
+    ImpersonationSession.ensureWritable();
     await _supabase
         .from('invoices')
         .update({
@@ -2120,6 +2209,7 @@ class SupabaseCustomerRepository implements CustomerRepository {
 
   @override
   Future<void> renewAmc(String productId) async {
+    ImpersonationSession.ensureWritable();
     final response = await _supabase
         .from('amc_contracts')
         .select('end_date')
@@ -2155,6 +2245,7 @@ class SupabaseCustomerRepository implements CustomerRepository {
 
   @override
   Future<void> requestAmcService({required String productId, String? pipelineId}) async {
+    ImpersonationSession.ensureWritable();
     try {
       final customerId = await _resolveCustomerId(createIfMissing: true);
       
@@ -2214,14 +2305,15 @@ class SupabaseCustomerRepository implements CustomerRepository {
 
   @override
   Future<List<Map<String, dynamic>>> getActivityLogs() async {
-    final currentUser = _supabase.auth.currentUser;
-    if (currentUser == null) return [];
+    final targetId = ImpersonationSession.current?.customerId ??
+        _supabase.auth.currentUser?.id;
+    if (targetId == null || targetId.isEmpty) return [];
 
     try {
       final response = await _supabase
           .from('activity_log')
           .select()
-          .eq('customer_id', currentUser.id)
+          .eq('customer_id', targetId)
           .order('created_at', ascending: false)
           .limit(20);
       return List<Map<String, dynamic>>.from(response as List);

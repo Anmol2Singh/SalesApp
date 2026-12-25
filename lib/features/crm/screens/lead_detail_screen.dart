@@ -10,6 +10,7 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/widgets/pdf_preview_screen.dart';
 import '../data/models/lead_model.dart';
 import '../data/models/prospect_model.dart';
+import '../data/models/communication_model.dart';
 import '../services/crm_pdf_service.dart';
 import '../providers/crm_providers.dart';
 import '../../auth/providers/auth_provider.dart';
@@ -847,6 +848,47 @@ class _LeadDetailScreenState extends ConsumerState<LeadDetailScreen> {
   bool _isGeneratingReport = false;
   Future<void> _downloadReportPdf(BuildContext context, WidgetRef ref, Lead lead, Prospect? prospect) async {
     if (_isGeneratingReport || !GlobalClickGuard.canClick()) return;
+
+    // Ask whether to include Prospect communication logs when linked to a prospect
+    bool includeProspectLogs = false;
+    if (prospect != null) {
+      final choice = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Text(
+            'Export Communication PDF',
+            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+          ),
+          content: const Text(
+            'Choose which communication logs to include in the PDF:',
+            style: TextStyle(fontSize: 13.5, color: AppColors.textSecondary),
+          ),
+          actionsAlignment: MainAxisAlignment.end,
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            OutlinedButton(
+              onPressed: () => Navigator.pop(ctx, 'lead'),
+              child: const Text('Lead Only'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, 'both'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: Colors.white,
+              ),
+              child: const Text('Lead + Prospect'),
+            ),
+          ],
+        ),
+      );
+      if (choice == null || !context.mounted) return;
+      includeProspectLogs = (choice == 'both');
+    }
+
     _isGeneratingReport = true;
     final dismissLoading = PdfLoadingDialog.show(
       context,
@@ -855,14 +897,33 @@ class _LeadDetailScreenState extends ConsumerState<LeadDetailScreen> {
     );
 
     try {
-      final comms = ref.read(leadCommunicationsProvider(lead.id)).value ?? [];
+      final leadComms = ref.read(leadCommunicationsProvider(lead.id)).value ?? [];
+      List<Communication> combinedComms = [...leadComms];
+      if (includeProspectLogs && prospect != null) {
+        final notifier =
+            ref.read(prospectCommunicationsProvider(prospect.id).notifier);
+        if (!ref.read(prospectCommunicationsProvider(prospect.id)).hasValue) {
+          await notifier.load();
+        }
+        final prospectComms =
+            ref.read(prospectCommunicationsProvider(prospect.id)).valueOrNull ??
+                const <Communication>[];
+        combinedComms.addAll(
+          prospectComms.map(
+            (c) => c.copyWith(type: 'Prospect · ${c.type}'),
+          ),
+        );
+        combinedComms.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      }
+
       final pdfBytes = await CrmPdfService.generateLeadReportPdf(
         lead: lead,
         prospect: prospect,
-        communications: comms,
+        communications: combinedComms,
       );
       final cleanName = (lead.prospectName ?? 'Lead').replaceAll(RegExp(r'[^a-zA-Z0-9]'), '_');
-      final fileName = '${cleanName}_Communication_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.pdf';
+      final suffix = includeProspectLogs ? 'Lead_Prospect_Comm' : 'Communication';
+      final fileName = '${cleanName}_${suffix}_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.pdf';
 
       dismissLoading();
       if (context.mounted) {

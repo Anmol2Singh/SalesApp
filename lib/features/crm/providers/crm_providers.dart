@@ -2,6 +2,7 @@ import '../../../core/models/crm_date_filter.dart';
 // lib/features/crm/providers/crm_providers.dart
 
 import 'package:flutter/foundation.dart';
+import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../data/models/prospect_model.dart';
@@ -1964,5 +1965,137 @@ class CrmWonCustomersNotifier extends StateNotifier<AsyncValue<List<Lead>>> {
     } catch (e, st) {
       if (mounted) state = AsyncValue.error(e, st);
     }
+  }
+}
+
+// --- PROSPECT COMMUNICATIONS (stored safely in crm_prospects.notes JSON tag) ---
+
+const String _kProspectCommsPrefix = '[PROSPECT_COMMS:';
+const String _kProspectCommsSuffix = ':PROSPECT_COMMS]';
+
+List<Communication> parseProspectCommsFromNotes(String? notes, String prospectId) {
+  if (notes == null || !notes.contains(_kProspectCommsPrefix)) return const [];
+  final start = notes.indexOf(_kProspectCommsPrefix) + _kProspectCommsPrefix.length;
+  final end = notes.indexOf(_kProspectCommsSuffix, start);
+  if (end == -1 || end <= start) return const [];
+  try {
+    final decoded = jsonDecode(notes.substring(start, end));
+    if (decoded is List) {
+      final list = decoded
+          .whereType<Map>()
+          .map((e) {
+            final m = Map<String, dynamic>.from(e);
+            m['lead_id'] ??= prospectId;
+            return Communication.fromJson(m);
+          })
+          .toList()
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      return list;
+    }
+  } catch (_) {}
+  return const [];
+}
+
+String stripProspectCommsTag(String? notes) {
+  if (notes == null || !notes.contains(_kProspectCommsPrefix)) {
+    return notes ?? '';
+  }
+  final start = notes.indexOf(_kProspectCommsPrefix);
+  final end = notes.indexOf(_kProspectCommsSuffix, start);
+  if (end == -1) return notes;
+  final after = end + _kProspectCommsSuffix.length;
+  return '${notes.substring(0, start)}${notes.substring(after)}'.trim();
+}
+
+final prospectCommunicationsProvider = StateNotifierProvider.family<
+    ProspectCommunicationsNotifier, AsyncValue<List<Communication>>, String>(
+  (ref, prospectId) {
+    final supabase = ref.watch(supabaseClientProvider);
+    final profile = ref.watch(currentProfileProvider);
+    return ProspectCommunicationsNotifier(
+      supabase,
+      prospectId,
+      profile?.id,
+      profile?.fullName,
+    );
+  },
+);
+
+class ProspectCommunicationsNotifier
+    extends StateNotifier<AsyncValue<List<Communication>>> {
+  final SupabaseClient _supabase;
+  final String prospectId;
+  final String? _userId;
+  final String? _userName;
+
+  ProspectCommunicationsNotifier(
+    this._supabase,
+    this.prospectId,
+    this._userId, [
+    this._userName,
+  ]) : super(const AsyncValue.loading()) {
+    load();
+  }
+
+  Future<void> load() async {
+    try {
+      final res = await _supabase
+          .from('crm_prospects')
+          .select('notes')
+          .eq('id', prospectId)
+          .maybeSingle();
+      final notes = res?['notes']?.toString();
+      final logs = parseProspectCommsFromNotes(notes, prospectId);
+      if (mounted) state = AsyncValue.data(logs);
+    } catch (e, st) {
+      if (mounted) state = AsyncValue.error(e, st);
+    }
+  }
+
+  Future<void> logCommunication({
+    required String type,
+    required String summary,
+  }) async {
+    final res = await _supabase
+        .from('crm_prospects')
+        .select('notes')
+        .eq('id', prospectId)
+        .maybeSingle();
+    final currentNotes = res?['notes']?.toString() ?? '';
+    final existing = parseProspectCommsFromNotes(currentNotes, prospectId);
+
+    final newEntry = <String, dynamic>{
+      'id': 'pc_${DateTime.now().millisecondsSinceEpoch}',
+      'lead_id': prospectId,
+      'type': type,
+      'summary': summary.trim(),
+      'logged_by': _userId ?? '',
+      'logged_by_name': _userName ?? 'Staff',
+      'created_at': DateTime.now().toIso8601String(),
+    };
+
+    final updatedList = <Map<String, dynamic>>[
+      newEntry,
+      ...existing.map((c) => {
+            'id': c.id,
+            'lead_id': c.leadId,
+            'type': c.type,
+            'summary': c.summary,
+            'logged_by': c.loggedBy,
+            'logged_by_name': c.loggedByName,
+            'created_at': c.createdAt.toIso8601String(),
+          }),
+    ];
+
+    final baseNotes = stripProspectCommsTag(currentNotes);
+    final tag = '$_kProspectCommsPrefix${jsonEncode(updatedList)}$_kProspectCommsSuffix';
+    final nextNotes = baseNotes.isEmpty ? tag : '$baseNotes\n$tag';
+
+    await _supabase
+        .from('crm_prospects')
+        .update({'notes': nextNotes})
+        .eq('id', prospectId);
+
+    await load();
   }
 }

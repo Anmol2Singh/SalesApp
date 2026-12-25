@@ -71,6 +71,7 @@ class PoItem {
   final double qty;
   final String unit;
   final double purchasedQty;
+  final bool notAvailable;
   final double unitPrice;
   final double total;
 
@@ -79,6 +80,7 @@ class PoItem {
     required this.qty,
     required this.unit,
     this.purchasedQty = 0,
+    this.notAvailable = false,
     required this.unitPrice,
     required this.total,
   });
@@ -89,6 +91,7 @@ class PoItem {
       qty: (json['qty'] as num? ?? 0).toDouble(),
       unit: json['unit'] as String? ?? 'nos',
       purchasedQty: (json['purchased_qty'] as num? ?? 0).toDouble(),
+      notAvailable: json['not_available'] == true,
       unitPrice: (json['unit_price'] as num? ?? 0).toDouble(),
       total: (json['total'] as num? ?? 0).toDouble(),
     );
@@ -99,6 +102,7 @@ class PoItem {
     'qty': qty,
     'unit': unit,
     'purchased_qty': purchasedQty,
+    'not_available': notAvailable,
     'unit_price': unitPrice,
     'total': total,
   };
