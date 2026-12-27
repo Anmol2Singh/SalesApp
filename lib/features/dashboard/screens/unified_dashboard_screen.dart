@@ -1183,13 +1183,20 @@ class _UnifiedQuickActionsGrid extends ConsumerWidget {
               color: const Color(0xFF10B981),
               onTap: () => context.push('/reports/activity'),
             ),
-            if (hasSales)
+            if (hasSales) ...[
               _QuickActionBtn(
                 label: 'Customer 360',
                 icon: Icons.contact_page_outlined,
                 color: const Color(0xFFF59E0B),
                 onTap: () => context.push('/reports/customer'),
               ),
+              _QuickActionBtn(
+                label: 'Sales Report',
+                icon: Icons.trending_up_outlined,
+                color: const Color(0xFF4F46E5),
+                onTap: () => context.push(AppRoutes.salesReport),
+              ),
+            ],
           ],
         ),
 

@@ -441,6 +441,12 @@ class SalesDashboardScreen extends ConsumerWidget {
                         color: const Color(0xFFF59E0B),
                         onTap: () => context.push('/reports/customer'),
                       ),
+                      _QuickActionBtn(
+                        icon: Icons.trending_up_outlined,
+                        label: 'Sales Report',
+                        color: const Color(0xFF4F46E5),
+                        onTap: () => context.push(AppRoutes.salesReport),
+                      ),
                     ];
                     categories.add(
                       _QuickActionCategory(

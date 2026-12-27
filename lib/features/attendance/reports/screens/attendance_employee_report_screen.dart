@@ -97,6 +97,7 @@ class _ReportState extends ConsumerState<AttendanceEmployeeReportScreen> {
                 actions,
               ]),
           _gap,
+          if (widget.home.admin) const AdminAttendanceReportCard(),
           _Surface(
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             if (wide) ...[picker, _gap],

@@ -17,8 +17,10 @@ import '../providers/attendance_providers.dart';
 import '../repositories/attendance_repository.dart';
 import '../models/attendance_record_model.dart';
 import '../models/attendance_report_model.dart';
+import '../models/office_location_model.dart';
 import '../models/shift_model.dart';
 import '../reports/services/attendance_pdf_report_service.dart';
+import '../reports/widgets/admin_attendance_report_card.dart';
 import '../admin/widgets/attendance_teams_and_reports_section.dart';
 import 'attendance_bottom_nav.dart';
 

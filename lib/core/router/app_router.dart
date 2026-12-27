@@ -34,6 +34,7 @@ import '../../features/notifications/screens/notification_center_screen.dart';
 import '../../features/dashboard/screens/admin_dashboard_screen.dart';
 import '../../features/reports/screens/user_activity_report_screen.dart';
 import '../../features/reports/screens/customer_report_screen.dart';
+import '../../features/reports/screens/sales_report_screen.dart';
 import '../../features/pdf_search/screens/search_pdf_screen.dart';
 import '../../features/dashboard/screens/sales_dashboard_screen.dart';
 import '../../features/dashboard/screens/unified_dashboard_screen.dart';
@@ -41,6 +42,10 @@ import '../../features/admin/screens/admin_panel_screen.dart';
 import '../../features/admin/screens/access_control_screen.dart';
 import '../../features/admin/screens/product_catalog_screen.dart';
 import '../../features/admin/screens/inventory_screen.dart';
+import '../../features/warehouse/models/warehouse_models.dart';
+import '../../features/warehouse/screens/warehouses_list_screen.dart';
+import '../../features/warehouse/screens/warehouse_detail_screen.dart';
+import '../../features/warehouse/screens/warehouse_item_timeline_screen.dart';
 import '../../features/admin/screens/pdf_template_screen.dart';
 import '../../features/admin/screens/add_old_customer_screen.dart';
 import '../../features/admin/screens/pdf_list_hub_screen.dart';
@@ -118,6 +123,9 @@ class AppRoutes {
   static const String accountsDashboard = '/accounts/dashboard';
   static const String unifiedDashboard = '/unified/dashboard';
   static const String inventory = '/inventory';
+  static const String warehouses = '/inventory/warehouses';
+  static const String warehouseDetail = '/inventory/warehouses/:id';
+  static const String warehouseItemTimeline = '/inventory/warehouses/:id/items/:itemId';
   static const String customers = '/customers';
   static const String customerDetail = '/customers/:id';
   static const String createCustomer = '/customers/new';
@@ -177,6 +185,7 @@ class AppRoutes {
   static const String productInterests = '/product-interests';
   static const String userActivityReport = '/reports/activity';
   static const String customerReport = '/reports/customer';
+  static const String salesReport = '/reports/sales';
   static const String products = '/products';
   static const String assignedWork = '/assigned-work';
   static const String attendanceDashboard = '/attendance/dashboard';
@@ -582,6 +591,32 @@ final routerProvider = Provider<GoRouter>((ref) {
             builder: (context, state) => const InventoryScreen(),
           ),
           GoRoute(
+            path: AppRoutes.warehouses,
+            builder: (context, state) => const WarehousesListScreen(),
+          ),
+          GoRoute(
+            path: AppRoutes.warehouseDetail,
+            builder: (context, state) => WarehouseDetailScreen(
+              warehouseId: state.pathParameters['id']!,
+              initialWarehouse:
+                  state.extra is Warehouse ? state.extra as Warehouse : null,
+            ),
+          ),
+          GoRoute(
+            path: AppRoutes.warehouseItemTimeline,
+            builder: (context, state) {
+              final extra = state.extra is Map
+                  ? state.extra as Map
+                  : const <String, dynamic>{};
+              return WarehouseItemTimelineScreen(
+                warehouseId: state.pathParameters['id']!,
+                warehouseItemId: state.pathParameters['itemId']!,
+                initialItem: extra['item'] as WarehouseItem?,
+                initialWarehouse: extra['warehouse'] as Warehouse?,
+              );
+            },
+          ),
+          GoRoute(
             path: AppRoutes.searchPdf,
             builder: (context, state) => const SearchPdfScreen(),
           ),
@@ -743,6 +778,10 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: '/reports/customer',
             builder: (context, state) => const CustomerReportScreen(),
+          ),
+          GoRoute(
+            path: AppRoutes.salesReport,
+            builder: (context, state) => const SalesReportScreen(),
           ),
           GoRoute(
             path: '/products',

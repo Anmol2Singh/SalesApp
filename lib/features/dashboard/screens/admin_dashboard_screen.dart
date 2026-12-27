@@ -993,6 +993,12 @@ class _QuickActionsGrid extends ConsumerWidget {
               onTap: () => context.push('/reports/customer'),
             ),
             _QuickActionBtn(
+              label: 'Sales Report',
+              icon: Icons.trending_up_outlined,
+              color: const Color(0xFF4F46E5),
+              onTap: () => context.push(AppRoutes.salesReport),
+            ),
+            _QuickActionBtn(
               label: 'List of PDFs',
               icon: Icons.folder_copy_outlined,
               color: const Color(0xFFE11D48),
@@ -1023,6 +1029,12 @@ class _QuickActionsGrid extends ConsumerWidget {
               icon: Icons.inventory_2_outlined,
               color: const Color(0xFFEC4899),
               onTap: () => context.push(AppRoutes.inventory),
+            ),
+            _QuickActionBtn(
+              label: 'Store/Warehouse',
+              icon: Icons.storefront_outlined,
+              color: const Color(0xFF2563EB),
+              onTap: () => context.push(AppRoutes.warehouses),
             ),
           ],
         ),

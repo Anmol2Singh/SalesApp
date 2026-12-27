@@ -28,6 +28,8 @@ class AttendanceHome {
   final int breakSeconds;
   final List<Json> requests;
   final bool allowAnywhere;
+  final Json? managedByLeader;
+  final List<Json> ledTeams;
   AttendanceHome.fromJson(Json data)
       : employee = AttendanceEmployeeProfile.fromJson(data['employee']),
         day = DateTime.parse(data['day']),
@@ -45,19 +47,27 @@ class AttendanceHome {
             DateTime.tryParse(data['record']?['break_started_at'] ?? ''),
         breakSeconds = data['record']?['break_seconds'] ?? 0,
         requests = mapRows(data['corrections'] ?? []),
-        allowAnywhere = data['allow_anywhere'] == true;
+        allowAnywhere = data['allow_anywhere'] == true,
+        managedByLeader = data['managed_by_leader'] is Map
+            ? Map<String, dynamic>.from(data['managed_by_leader'] as Map)
+            : null,
+        ledTeams = data['led_teams'] is List
+            ? mapRows(data['led_teams'])
+            : const [];
+  bool get isManagedByLeader => managedByLeader != null;
+  bool get isTeamLeader => ledTeams.isNotEmpty;
+  String? get teamLeaderName => managedByLeader?['leader_name']?.toString();
+  String? get managedTeamName => managedByLeader?['team_name']?.toString();
   bool get ready =>
       employee.isActive && (office != null || allowAnywhere) && shift != null;
   bool get admin => employee.attendanceRole == AttendanceRole.admin;
   bool get team => admin || employee.attendanceRole == AttendanceRole.manager;
   bool get working => record?.isCheckedIn == true;
   bool get onBreak => working && breakStart != null;
-  bool get weeklyOff =>
-      shift?.sundayOff == true &&
-      day.weekday == DateTime.sunday &&
-      record == null;
+  bool get isOffDay => office?.isDayOff(day) == true;
+  bool get weeklyOff => isOffDay && record == null;
   DateTime? get opensAt {
-    if (shift?.flexibleStart != true || record != null || weeklyOff) {
+    if (shift?.flexibleStart != true || record != null || isOffDay) {
       return null;
     }
     return DateTime.utc(day.year, day.month, day.day)
@@ -163,13 +173,20 @@ class AttendanceRepository {
   }
 
   Future<void> punch(
-      String event, String? id, double lat, double lng, double accuracy) async {
+    String event,
+    String? id,
+    double lat,
+    double lng,
+    double accuracy, {
+    String? targetEmployeeId,
+  }) async {
     await _call('punch', {
       'p_event': event,
       'p_record': id,
       'p_lat': lat,
       'p_lng': lng,
-      'p_accuracy': accuracy
+      'p_accuracy': accuracy,
+      if (targetEmployeeId != null) 'p_target_employee_id': targetEmployeeId,
     });
   }
 

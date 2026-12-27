@@ -1,16 +1,9 @@
 // lib/features/attendance/admin/widgets/attendance_teams_and_reports_section.dart
 
-import 'dart:typed_data';
-import 'package:excel/excel.dart' as xl;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
-import 'package:pdf/pdf.dart';
-import 'package:pdf/widgets.dart' as pw;
-import 'package:printing/printing.dart';
 
-import '../../../../core/widgets/pdf_preview_screen.dart';
 import '../../providers/attendance_providers.dart';
 import '../../repositories/attendance_repository.dart';
 
@@ -64,7 +57,7 @@ class _AttendanceTeamsAndReportsSectionState
       builder: (ctx) => AlertDialog(
         title: const Text('Delete Team?'),
         content: Text(
-          'Delete team "${team['name']}"? Members will revert to their default office location rule.',
+          'Delete team "${team['name']}"? Members will revert to their default office location rule and independent check-in.',
         ),
         actions: [
           TextButton(
@@ -99,158 +92,170 @@ class _AttendanceTeamsAndReportsSectionState
     final c = Theme.of(context).colorScheme;
     final teamsAsync = ref.watch(attendanceTeamsProvider);
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        // ── TEAMS MANAGEMENT CARD ───────────────────────────────
-        Container(
-          margin: const EdgeInsets.only(bottom: 16),
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: c.surface,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: c.outlineVariant),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: c.surface,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: c.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              Row(
-                children: [
-                  Icon(LucideIcons.users, size: 19, color: c.primary),
-                  const SizedBox(width: 8),
-                  const Expanded(
-                    child: Text(
-                      'Teams & Check-in Locations',
-                      style:
-                          TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                    ),
-                  ),
-                  FilledButton.tonalIcon(
-                    onPressed: () => _openTeamDialog(),
-                    icon: const Icon(Icons.group_add_outlined, size: 17),
-                    label: const Text('New Team'),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Assign users to a specific office from the Offices list, or allow check-in anywhere (GPS coordinates are always captured & stored).',
-                style: TextStyle(fontSize: 12, color: c.onSurfaceVariant),
-              ),
-              const SizedBox(height: 12),
-              teamsAsync.when(
-                loading: () => const Padding(
-                  padding: EdgeInsets.all(12),
-                  child: LinearProgressIndicator(),
+              Icon(LucideIcons.users, size: 19, color: c.primary),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text(
+                  'Teams & Check-in Locations',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                 ),
-                error: (e, _) => Text(
-                  'Teams unavailable: ${attendanceMessage(e)}',
-                  style: TextStyle(fontSize: 12.5, color: c.error),
-                ),
-                data: (teams) {
-                  if (teams.isEmpty) {
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      child: Text(
-                        'No teams created yet. Click "New Team" to organize staff check-in rules.',
-                        style:
-                            TextStyle(fontSize: 12.5, color: c.onSurfaceVariant),
-                      ),
-                    );
-                  }
-                  return Column(
-                    children: teams.map((team) {
-                      final anywhere = team['allow_anywhere'] == true;
-                      final members = mapRows(team['members'] ?? []);
-                      final ruleText = anywhere
-                          ? 'Check-in Anywhere (GPS captured)'
-                          : 'Office: ${team['office_name'] ?? 'Default'}';
-                      return Container(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: c.surfaceContainerHighest.withValues(alpha: 0.35),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: c.outlineVariant),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Wrap(
-                                    spacing: 8,
-                                    runSpacing: 4,
-                                    crossAxisAlignment:
-                                        WrapCrossAlignment.center,
-                                    children: [
-                                      Text(
-                                        team['name']?.toString() ?? 'Team',
-                                        style: const TextStyle(
-                                            fontWeight: FontWeight.w700,
-                                            fontSize: 14),
-                                      ),
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 7, vertical: 2),
-                                        decoration: BoxDecoration(
-                                          color: anywhere
-                                              ? const Color(0xFFDCFCE7)
-                                              : const Color(0xFFEFF6FF),
-                                          borderRadius:
-                                              BorderRadius.circular(8),
-                                        ),
-                                        child: Text(
-                                          ruleText,
-                                          style: TextStyle(
-                                            fontSize: 10.5,
-                                            fontWeight: FontWeight.w700,
-                                            color: anywhere
-                                                ? const Color(0xFF15803D)
-                                                : const Color(0xFF1D4ED8),
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    '${members.length} member${members.length == 1 ? '' : 's'}'
-                                    '${(team['description']?.toString() ?? '').isNotEmpty ? ' · ${team['description']}' : ''}',
-                                    style: TextStyle(
-                                        fontSize: 12,
-                                        color: c.onSurfaceVariant),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            IconButton(
-                              icon: const Icon(LucideIcons.pencil, size: 17),
-                              tooltip: 'Edit team',
-                              onPressed: () => _openTeamDialog(team),
-                            ),
-                            IconButton(
-                              icon: Icon(LucideIcons.trash2,
-                                  size: 17, color: c.error),
-                              tooltip: 'Delete team',
-                              onPressed: () => _deleteTeam(team),
-                            ),
-                          ],
-                        ),
-                      );
-                    }).toList(),
-                  );
-                },
+              ),
+              FilledButton.tonalIcon(
+                onPressed: () => _openTeamDialog(),
+                icon: const Icon(Icons.group_add_outlined, size: 17),
+                label: const Text('New Team'),
               ),
             ],
           ),
-        ),
-
-        // ── ADMIN DATE-RANGE REPORTS CARD ───────────────────────
-        _AdminAttendanceReportCard(staff: widget.staff),
-      ],
+          const SizedBox(height: 6),
+          Text(
+            'Assign users to a specific office or allow check-in anywhere (GPS captured). Optionally assign a team leader to handle check-in & check-out for all members.',
+            style: TextStyle(fontSize: 12, color: c.onSurfaceVariant),
+          ),
+          const SizedBox(height: 12),
+          teamsAsync.when(
+            loading: () => const Padding(
+              padding: EdgeInsets.all(12),
+              child: LinearProgressIndicator(),
+            ),
+            error: (e, _) => Text(
+              'Teams unavailable: ${attendanceMessage(e)}',
+              style: TextStyle(fontSize: 12.5, color: c.error),
+            ),
+            data: (teams) {
+              if (teams.isEmpty) {
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Text(
+                    'No teams created yet. Click "New Team" to organize staff check-in rules.',
+                    style:
+                        TextStyle(fontSize: 12.5, color: c.onSurfaceVariant),
+                  ),
+                );
+              }
+              return Column(
+                children: teams.map((team) {
+                  final anywhere = team['allow_anywhere'] == true;
+                  final members = mapRows(team['members'] ?? []);
+                  final leaderName = team['leader_name']?.toString();
+                  final hasLeader =
+                      leaderName != null && leaderName.trim().isNotEmpty;
+                  final ruleText = anywhere
+                      ? 'Check-in Anywhere (GPS captured)'
+                      : 'Office: ${team['office_name'] ?? 'Default'}';
+                  return Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: c.surfaceContainerHighest.withValues(alpha: 0.35),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: c.outlineVariant),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Text(
+                                    team['name']?.toString() ?? 'Team',
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 14),
+                                  ),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 7, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: anywhere
+                                          ? const Color(0xFFDCFCE7)
+                                          : const Color(0xFFEFF6FF),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Text(
+                                      ruleText,
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: anywhere
+                                            ? const Color(0xFF15803D)
+                                            : const Color(0xFF1D4ED8),
+                                      ),
+                                    ),
+                                  ),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 7, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: hasLeader
+                                          ? const Color(0xFFFEF3C7)
+                                          : c.surfaceContainerHighest,
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: Text(
+                                      hasLeader
+                                          ? 'Leader: $leaderName'
+                                          : 'No leader · Self check-in',
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: hasLeader
+                                            ? const Color(0xFFB45309)
+                                            : c.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                '${members.length} member${members.length == 1 ? '' : 's'}'
+                                '${(team['description']?.toString() ?? '').isNotEmpty ? ' · ${team['description']}' : ''}',
+                                style: TextStyle(
+                                    fontSize: 12, color: c.onSurfaceVariant),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(LucideIcons.pencil, size: 17),
+                          tooltip: 'Edit team',
+                          onPressed: () => _openTeamDialog(team),
+                        ),
+                        IconButton(
+                          icon: Icon(LucideIcons.trash2,
+                              size: 17, color: c.error),
+                          tooltip: 'Delete team',
+                          onPressed: () => _deleteTeam(team),
+                        ),
+                      ],
+                    ),
+                  );
+                }).toList(),
+              );
+            },
+          ),
+        ],
+      ),
     );
   }
 }
@@ -276,9 +281,11 @@ class _TeamFormDialogState extends ConsumerState<_TeamFormDialog> {
   late final TextEditingController _nameCtrl;
   late final TextEditingController _descCtrl;
   String _memberSearch = '';
+  bool _showSelectedOnly = false;
 
   bool _allowAnywhere = false;
   String? _officeId;
+  String? _leaderId;
   bool _saving = false;
 
   // Map employee_id -> { 'check_in_mode': 'team'|'office'|'anywhere', 'office_location_id': String? }
@@ -293,7 +300,12 @@ class _TeamFormDialogState extends ConsumerState<_TeamFormDialog> {
         TextEditingController(text: t?['description']?.toString() ?? '');
     _allowAnywhere = t?['allow_anywhere'] == true;
     _officeId = t?['office_location_id']?.toString() ??
-        (widget.offices.isNotEmpty ? widget.offices.first['id']?.toString() : null);
+        (widget.offices.isNotEmpty
+            ? widget.offices.first['id']?.toString()
+            : null);
+    final rawLeader = t?['leader_id']?.toString();
+    _leaderId =
+        rawLeader != null && rawLeader.isNotEmpty ? rawLeader : null;
 
     if (t != null) {
       for (final m in mapRows(t['members'] ?? [])) {
@@ -315,6 +327,12 @@ class _TeamFormDialogState extends ConsumerState<_TeamFormDialog> {
     super.dispose();
   }
 
+  String _initials(String name) {
+    final parts = name.trim().split(RegExp(r'\s+')).where((s) => s.isNotEmpty);
+    if (parts.isEmpty) return '?';
+    return parts.take(2).map((s) => s[0].toUpperCase()).join();
+  }
+
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
     if (!_allowAnywhere && (_officeId == null || _officeId!.isEmpty)) {
@@ -334,6 +352,7 @@ class _TeamFormDialogState extends ConsumerState<_TeamFormDialog> {
         'description': _descCtrl.text.trim(),
         'allow_anywhere': _allowAnywhere,
         'office_location_id': _allowAnywhere ? null : _officeId,
+        'leader_id': _leaderId,
         'members': _members.entries
             .map((e) => {
                   'employee_id': e.key,
@@ -357,592 +376,815 @@ class _TeamFormDialogState extends ConsumerState<_TeamFormDialog> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final q = _memberSearch.trim().toLowerCase();
-    final filteredStaff = widget.staff.where((s) {
-      if (q.isEmpty) return true;
-      return '${s['full_name']} ${s['code'] ?? ''}'
-          .toLowerCase()
-          .contains(q);
-    }).toList();
-
-    return AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      title: Text(
-        widget.team != null ? 'Edit Team' : 'Create Attendance Team',
-        style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+  Widget _sectionCard(ColorScheme c, {required List<Widget> children}) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: c.surfaceContainerHighest.withValues(alpha: 0.28),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: c.outlineVariant.withValues(alpha: 0.7)),
       ),
-      content: SizedBox(
-        width: 560,
-        height: 520,
-        child: Form(
-          key: _formKey,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              TextFormField(
-                controller: _nameCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Team Name *',
-                  hintText: 'e.g. Field Sales, Pune Office',
-                  isDense: true,
-                  border: OutlineInputBorder(),
-                ),
-                validator: (v) =>
-                    v == null || v.trim().isEmpty ? 'Required' : null,
-              ),
-              const SizedBox(height: 8),
-              TextFormField(
-                controller: _descCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'Description (Optional)',
-                  isDense: true,
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 8),
-              SwitchListTile.adaptive(
-                contentPadding: EdgeInsets.zero,
-                dense: true,
-                title: const Text(
-                  'Default: Allow Check-in Anywhere',
-                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
-                ),
-                subtitle: const Text(
-                  'GPS location is still captured & stored on every punch',
-                  style: TextStyle(fontSize: 11.5),
-                ),
-                value: _allowAnywhere,
-                onChanged: (v) => setState(() => _allowAnywhere = v),
-              ),
-              if (!_allowAnywhere && widget.offices.isNotEmpty) ...[
-                const SizedBox(height: 4),
-                DropdownButtonFormField<String>(
-                  initialValue: widget.offices
-                          .any((o) => o['id']?.toString() == _officeId)
-                      ? _officeId
-                      : widget.offices.first['id']?.toString(),
-                  decoration: const InputDecoration(
-                    labelText: 'Default Office Location',
-                    isDense: true,
-                    border: OutlineInputBorder(),
-                  ),
-                  items: widget.offices
-                      .map((o) => DropdownMenuItem(
-                            value: o['id'].toString(),
-                            child: Text(o['name']?.toString() ?? 'Office'),
-                          ))
-                      .toList(),
-                  onChanged: (v) => setState(() => _officeId = v),
-                ),
-              ],
-              const SizedBox(height: 12),
-              Text(
-                'Team Members (${_members.length} selected)',
-                style: const TextStyle(
-                    fontSize: 13, fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(height: 6),
-              TextField(
-                decoration: const InputDecoration(
-                  hintText: 'Search staff to add...',
-                  prefixIcon: Icon(Icons.search, size: 18),
-                  isDense: true,
-                  border: OutlineInputBorder(),
-                ),
-                onChanged: (v) => setState(() => _memberSearch = v),
-              ),
-              const SizedBox(height: 6),
-              Expanded(
-                child: ListView.builder(
-                  itemCount: filteredStaff.length,
-                  itemBuilder: (_, i) {
-                    final s = filteredStaff[i];
-                    final sid = s['id'].toString();
-                    final isIn = _members.containsKey(sid);
-                    final memberCfg = _members[sid];
-                    final mode = memberCfg?['check_in_mode'] ?? 'team';
-
-                    return Column(
-                      children: [
-                        CheckboxListTile(
-                          dense: true,
-                          contentPadding: EdgeInsets.zero,
-                          controlAffinity: ListTileControlAffinity.leading,
-                          value: isIn,
-                          title: Text(
-                            s['full_name']?.toString() ?? 'Staff',
-                            style: const TextStyle(
-                                fontSize: 13, fontWeight: FontWeight.w600),
-                          ),
-                          subtitle: Text(
-                            s['role']?.toString() ?? '',
-                            style: const TextStyle(fontSize: 11),
-                          ),
-                          onChanged: (checked) {
-                            setState(() {
-                              if (checked == true) {
-                                _members[sid] = {
-                                  'check_in_mode': 'team',
-                                  'office_location_id': _officeId,
-                                };
-                              } else {
-                                _members.remove(sid);
-                              }
-                            });
-                          },
-                        ),
-                        if (isIn)
-                          Padding(
-                            padding: const EdgeInsets.only(
-                                left: 36, right: 4, bottom: 8),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: DropdownButtonFormField<String>(
-                                    initialValue: mode,
-                                    isDense: true,
-                                    decoration: const InputDecoration(
-                                      labelText: 'Check-in rule',
-                                      isDense: true,
-                                      contentPadding: EdgeInsets.symmetric(
-                                          horizontal: 10, vertical: 8),
-                                      border: OutlineInputBorder(),
-                                    ),
-                                    items: const [
-                                      DropdownMenuItem(
-                                          value: 'team',
-                                          child: Text('Follow Team Rule',
-                                              style: TextStyle(fontSize: 12))),
-                                      DropdownMenuItem(
-                                          value: 'anywhere',
-                                          child: Text('Anywhere (GPS saved)',
-                                              style: TextStyle(fontSize: 12))),
-                                      DropdownMenuItem(
-                                          value: 'office',
-                                          child: Text('Specific Office',
-                                              style: TextStyle(fontSize: 12))),
-                                    ],
-                                    onChanged: (v) {
-                                      if (v == null) return;
-                                      setState(() {
-                                        _members[sid]!['check_in_mode'] = v;
-                                        if (v == 'office' &&
-                                            _members[sid]![
-                                                    'office_location_id'] ==
-                                                null &&
-                                            widget.offices.isNotEmpty) {
-                                          _members[sid]!['office_location_id'] =
-                                              widget.offices.first['id']
-                                                  .toString();
-                                        }
-                                      });
-                                    },
-                                  ),
-                                ),
-                                if (mode == 'office' &&
-                                    widget.offices.isNotEmpty) ...[
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: DropdownButtonFormField<String>(
-                                      initialValue: widget.offices.any((o) =>
-                                              o['id'].toString() ==
-                                              memberCfg?['office_location_id'])
-                                          ? memberCfg!['office_location_id']
-                                          : widget.offices.first['id']
-                                              .toString(),
-                                      isDense: true,
-                                      decoration: const InputDecoration(
-                                        labelText: 'Office',
-                                        isDense: true,
-                                        contentPadding: EdgeInsets.symmetric(
-                                            horizontal: 10, vertical: 8),
-                                        border: OutlineInputBorder(),
-                                      ),
-                                      items: widget.offices
-                                          .map((o) => DropdownMenuItem(
-                                                value: o['id'].toString(),
-                                                child: Text(
-                                                  o['name']?.toString() ??
-                                                      'Office',
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: const TextStyle(
-                                                      fontSize: 12),
-                                                ),
-                                              ))
-                                          .toList(),
-                                      onChanged: (v) {
-                                        setState(() {
-                                          _members[sid]!['office_location_id'] =
-                                              v;
-                                        });
-                                      },
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                        const Divider(height: 1),
-                      ],
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
-        ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: children,
       ),
-      actions: [
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.pop(context, false),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: _saving ? null : _save,
-          child: Text(_saving ? 'Saving...' : 'Save Team'),
-        ),
-      ],
     );
   }
-}
 
-// ── ADMIN DATE-RANGE REPORT CARD (INDIVIDUAL OR ALL USERS) ───────
-class _AdminAttendanceReportCard extends ConsumerStatefulWidget {
-  final List<Json> staff;
-  const _AdminAttendanceReportCard({required this.staff});
-
-  @override
-  ConsumerState<_AdminAttendanceReportCard> createState() =>
-      _AdminAttendanceReportCardState();
-}
-
-class _AdminAttendanceReportCardState
-    extends ConsumerState<_AdminAttendanceReportCard> {
-  final _dateFmt = DateFormat('dd MMM yyyy');
-  final _pdfDateFmt = DateFormat('dd/MM/yyyy');
-  final _timeFmt = DateFormat('h:mm a');
-
-  DateTime _fromDate = DateTime(DateTime.now().year, DateTime.now().month, 1);
-  DateTime _toDate = DateTime.now();
-  String? _selectedEmployeeId; // null = All Users
-  bool _loading = false;
-  List<Json>? _rows;
-
-  String _formatClock(dynamic raw) {
-    if (raw == null) return '-';
-    final parsed = DateTime.tryParse(raw.toString());
-    if (parsed == null) return '-';
-    return _timeFmt.format(officeTime(parsed));
-  }
-
-  String _formatLocation(Json r) {
-    final addr = r['check_in_address']?.toString();
-    final lat = r['check_in_lat'];
-    final lng = r['check_in_lng'];
-    if (addr != null && addr.isNotEmpty) return addr;
-    if (lat != null && lng != null) return '$lat, $lng';
-    return r['office_name']?.toString() ?? '-';
-  }
-
-  Future<void> _pickRange() async {
-    final picked = await showDateRangePicker(
-      context: context,
-      firstDate: DateTime(2023),
-      lastDate: DateTime.now().add(const Duration(days: 1)),
-      initialDateRange: DateTimeRange(start: _fromDate, end: _toDate),
-    );
-    if (picked != null) {
-      setState(() {
-        _fromDate = picked.start;
-        _toDate = picked.end;
-      });
-    }
-  }
-
-  Future<List<Json>> _fetchReport() async {
-    setState(() => _loading = true);
-    try {
-      final rows = await ref.read(attendanceRepositoryProvider).adminReport(
-            _fromDate,
-            _toDate,
-            employeeId: _selectedEmployeeId,
-          );
-      if (mounted) setState(() => _rows = rows);
-      return rows;
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(attendanceMessage(e))),
-        );
-      }
-      return const [];
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  String _scopeLabel() {
-    if (_selectedEmployeeId == null) return 'All Users';
-    final match = widget.staff
-        .where((s) => s['id'].toString() == _selectedEmployeeId)
-        .firstOrNull;
-    return match?['full_name']?.toString() ?? 'Selected User';
-  }
-
-  Future<void> _exportPdf() async {
-    final rows = _rows ?? await _fetchReport();
-    if (rows.isEmpty || !mounted) return;
-
-    final doc = pw.Document();
-    final scope = _scopeLabel();
-    doc.addPage(
-      pw.MultiPage(
-        pageFormat: PdfPageFormat.a4.landscape,
-        margin: const pw.EdgeInsets.all(22),
-        header: (ctx) => pw.Column(
-          crossAxisAlignment: pw.CrossAxisAlignment.start,
-          children: [
-            pw.Row(
-              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
-              children: [
-                pw.Text('Attendance Report — $scope',
-                    style: pw.TextStyle(
-                        fontSize: 15, fontWeight: pw.FontWeight.bold)),
-                pw.Text(
-                  '${_pdfDateFmt.format(_fromDate)} to ${_pdfDateFmt.format(_toDate)}',
-                  style: const pw.TextStyle(fontSize: 9.5),
-                ),
-              ],
+  Widget _sectionLabel(IconData icon, String text, ColorScheme c) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        children: [
+          Icon(icon, size: 15, color: c.primary),
+          const SizedBox(width: 6),
+          Text(
+            text,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w700,
+              color: c.onSurface,
+              letterSpacing: 0.2,
             ),
-            pw.SizedBox(height: 4),
-            pw.Divider(color: PdfColors.grey400, thickness: 0.8),
-          ],
-        ),
-        build: (ctx) => [
-          pw.TableHelper.fromTextArray(
-            border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.5),
-            headerDecoration:
-                const pw.BoxDecoration(color: PdfColor(0.12, 0.16, 0.22)),
-            headerStyle: pw.TextStyle(
-                fontSize: 7.5,
-                fontWeight: pw.FontWeight.bold,
-                color: PdfColors.white),
-            cellStyle: const pw.TextStyle(fontSize: 7.2),
-            oddRowDecoration:
-                const pw.BoxDecoration(color: PdfColor(0.97, 0.98, 0.99)),
-            headers: [
-              'Date',
-              'Employee',
-              'Check In',
-              'Check Out',
-              'Hours',
-              'Status',
-              'Check-in Location / GPS',
-            ],
-            data: rows.map((r) {
-              final mins = (r['total_working_minutes'] as num?)?.toInt() ?? 0;
-              return [
-                r['attendance_date']?.toString() ?? '-',
-                r['employee_name']?.toString() ?? '-',
-                _formatClock(r['check_in_time']),
-                _formatClock(r['check_out_time']),
-                '${mins ~/ 60}h ${(mins % 60).toString().padLeft(2, "0")}m',
-                (r['status']?.toString() ?? '-').toUpperCase(),
-                _formatLocation(r),
-              ];
-            }).toList(),
           ),
         ],
       ),
     );
+  }
 
-    final bytes = await doc.save();
-    if (!mounted) return;
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => PdfPreviewScreen(
-          pdfBytes: bytes,
-          fileName:
-              'Attendance_${scope.replaceAll(RegExp(r'[^a-zA-Z0-9]+'), '_')}_${DateFormat('yyyyMMdd').format(_fromDate)}_${DateFormat('yyyyMMdd').format(_toDate)}.pdf',
-        ),
-      ),
+  Widget _buildSettingsPanel(ColorScheme c) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _sectionCard(c, children: [
+          _sectionLabel(LucideIcons.users, 'TEAM DETAILS', c),
+          TextFormField(
+            controller: _nameCtrl,
+            decoration: InputDecoration(
+              labelText: 'Team Name *',
+              hintText: 'e.g. Field Sales, Site Workers',
+              isDense: true,
+              filled: true,
+              fillColor: c.surface,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+            validator: (v) =>
+                v == null || v.trim().isEmpty ? 'Required' : null,
+          ),
+          const SizedBox(height: 10),
+          TextFormField(
+            controller: _descCtrl,
+            maxLines: 2,
+            minLines: 1,
+            decoration: InputDecoration(
+              labelText: 'Description (Optional)',
+              hintText: 'Short note about this team',
+              isDense: true,
+              filled: true,
+              fillColor: c.surface,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+          ),
+        ]),
+        const SizedBox(height: 12),
+        _sectionCard(c, children: [
+          _sectionLabel(LucideIcons.shieldCheck, 'TEAM LEADER', c),
+          DropdownButtonFormField<String?>(
+            initialValue:
+                widget.staff.any((s) => s['id']?.toString() == _leaderId)
+                    ? _leaderId
+                    : null,
+            isExpanded: true,
+            decoration: InputDecoration(
+              isDense: true,
+              filled: true,
+              fillColor: c.surface,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+            items: [
+              const DropdownMenuItem<String?>(
+                value: null,
+                child: Text(
+                  'No leader — self check-in',
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 13),
+                ),
+              ),
+              ...widget.staff.map((s) => DropdownMenuItem<String?>(
+                    value: s['id'].toString(),
+                    child: Text(
+                      '${s['full_name'] ?? 'Staff'} (${s['role'] ?? ''})',
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 13),
+                    ),
+                  )),
+            ],
+            onChanged: (v) => setState(() => _leaderId = v),
+          ),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            decoration: BoxDecoration(
+              color: _leaderId != null
+                  ? const Color(0xFFFEF3C7)
+                  : c.surfaceContainerHighest.withValues(alpha: 0.6),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  _leaderId != null
+                      ? LucideIcons.info
+                      : LucideIcons.circleCheck,
+                  size: 14,
+                  color: _leaderId != null
+                      ? const Color(0xFFB45309)
+                      : c.onSurfaceVariant,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    _leaderId != null
+                        ? 'Only this leader can check in & out each member individually.'
+                        : 'Each member will check in & out independently.',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w500,
+                      color: _leaderId != null
+                          ? const Color(0xFF92400E)
+                          : c.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ]),
+        const SizedBox(height: 12),
+        _sectionCard(c, children: [
+          _sectionLabel(LucideIcons.mapPin, 'CHECK-IN LOCATION RULE', c),
+          Row(
+            children: [
+              Expanded(
+                child: _ModePill(
+                  icon: LucideIcons.building2,
+                  label: 'Office',
+                  selected: !_allowAnywhere,
+                  onTap: () => setState(() => _allowAnywhere = false),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _ModePill(
+                  icon: LucideIcons.globe,
+                  label: 'Anywhere',
+                  selected: _allowAnywhere,
+                  onTap: () => setState(() => _allowAnywhere = true),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (!_allowAnywhere && widget.offices.isNotEmpty)
+            DropdownButtonFormField<String>(
+              initialValue: widget.offices
+                      .any((o) => o['id']?.toString() == _officeId)
+                  ? _officeId
+                  : widget.offices.first['id']?.toString(),
+              isExpanded: true,
+              decoration: InputDecoration(
+                labelText: 'Default Office',
+                isDense: true,
+                filled: true,
+                fillColor: c.surface,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              items: widget.offices
+                  .map((o) => DropdownMenuItem(
+                        value: o['id'].toString(),
+                        child: Text(
+                          o['name']?.toString() ?? 'Office',
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 13),
+                        ),
+                      ))
+                  .toList(),
+              onChanged: (v) => setState(() => _officeId = v),
+            )
+          else
+            Text(
+              'GPS coordinates are captured & stored on every check-in and check-out.',
+              style: TextStyle(fontSize: 11.5, color: c.onSurfaceVariant),
+            ),
+        ]),
+      ],
     );
   }
 
-  Future<void> _exportExcel() async {
-    final rows = _rows ?? await _fetchReport();
-    if (rows.isEmpty || !mounted) return;
+  Widget _buildMembersPanel(ColorScheme c) {
+    final q = _memberSearch.trim().toLowerCase();
+    final filteredStaff = widget.staff.where((s) {
+      final sid = s['id'].toString();
+      if (_showSelectedOnly && !_members.containsKey(sid)) return false;
+      if (q.isEmpty) return true;
+      return '${s['full_name']} ${s['code'] ?? ''} ${s['role'] ?? ''}'
+          .toLowerCase()
+          .contains(q);
+    }).toList();
 
-    final wb = xl.Excel.createExcel();
-    const sheetName = 'Attendance Report';
-    final sheet = wb[sheetName];
-    wb.setDefaultSheet(sheetName);
-    if (wb.sheets.containsKey('Sheet1')) wb.delete('Sheet1');
+    final selectedStaff = widget.staff
+        .where((s) => _members.containsKey(s['id'].toString()))
+        .toList();
 
-    sheet.appendRow([
-      xl.TextCellValue('Date'),
-      xl.TextCellValue('Employee'),
-      xl.TextCellValue('Code'),
-      xl.TextCellValue('Check In (IST)'),
-      xl.TextCellValue('Check Out (IST)'),
-      xl.TextCellValue('Working Hours'),
-      xl.TextCellValue('Overtime (Min)'),
-      xl.TextCellValue('Status'),
-      xl.TextCellValue('Check-in Address'),
-      xl.TextCellValue('Check-in Lat'),
-      xl.TextCellValue('Check-in Lng'),
-      xl.TextCellValue('Check-out Lat'),
-      xl.TextCellValue('Check-out Lng'),
-    ]);
+    return Container(
+      decoration: BoxDecoration(
+        color: c.surfaceContainerHighest.withValues(alpha: 0.22),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: c.outlineVariant.withValues(alpha: 0.7)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(LucideIcons.userCheck, size: 15, color: c.primary),
+                    const SizedBox(width: 6),
+                    const Text(
+                      'TEAM MEMBERS',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 0.2,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: c.primary.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text(
+                        '${_members.length} selected',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: c.primary,
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    ChoiceChip(
+                      label: const Text('Selected',
+                          style: TextStyle(fontSize: 11)),
+                      selected: _showSelectedOnly,
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      onSelected: (v) =>
+                          setState(() => _showSelectedOnly = v),
+                    ),
+                  ],
+                ),
+                if (selectedStaff.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final s in selectedStaff)
+                        InputChip(
+                          visualDensity: VisualDensity.compact,
+                          backgroundColor: c.surface,
+                          label: Text(
+                            s['full_name']?.toString() ?? 'Staff',
+                            style: const TextStyle(
+                                fontSize: 11.5, fontWeight: FontWeight.w600),
+                          ),
+                          onDeleted: () => setState(
+                              () => _members.remove(s['id'].toString())),
+                        ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 8),
+                TextField(
+                  decoration: InputDecoration(
+                    hintText: 'Search staff by name or role...',
+                    prefixIcon: const Icon(LucideIcons.search, size: 17),
+                    isDense: true,
+                    filled: true,
+                    fillColor: c.surface,
+                    contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 10),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: BorderSide(color: c.outlineVariant),
+                    ),
+                  ),
+                  onChanged: (v) => setState(() => _memberSearch = v),
+                ),
+              ],
+            ),
+          ),
+          const Divider(height: 1),
+          Expanded(
+            child: filteredStaff.isEmpty
+                ? Center(
+                    child: Text(
+                      _showSelectedOnly
+                          ? 'No members selected yet.'
+                          : 'No matching staff found.',
+                      style: TextStyle(
+                          fontSize: 12.5, color: c.onSurfaceVariant),
+                    ),
+                  )
+                : ListView.separated(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 6),
+                    itemCount: filteredStaff.length,
+                    separatorBuilder: (_, __) =>
+                        const SizedBox(height: 4),
+                    itemBuilder: (_, i) {
+                      final s = filteredStaff[i];
+                      final sid = s['id'].toString();
+                      final isIn = _members.containsKey(sid);
+                      final isLeader = _leaderId == sid;
+                      final memberCfg = _members[sid];
+                      final mode = memberCfg?['check_in_mode'] ?? 'team';
+                      final name = s['full_name']?.toString() ?? 'Staff';
 
-    for (final r in rows) {
-      final mins = (r['total_working_minutes'] as num?)?.toInt() ?? 0;
-      sheet.appendRow([
-        xl.TextCellValue(r['attendance_date']?.toString() ?? ''),
-        xl.TextCellValue(r['employee_name']?.toString() ?? ''),
-        xl.TextCellValue(r['employee_code']?.toString() ?? ''),
-        xl.TextCellValue(_formatClock(r['check_in_time'])),
-        xl.TextCellValue(_formatClock(r['check_out_time'])),
-        xl.TextCellValue(
-            '${mins ~/ 60}h ${(mins % 60).toString().padLeft(2, "0")}m'),
-        xl.IntCellValue((r['overtime_minutes'] as num?)?.toInt() ?? 0),
-        xl.TextCellValue((r['status']?.toString() ?? '').toUpperCase()),
-        xl.TextCellValue(r['check_in_address']?.toString() ?? ''),
-        xl.TextCellValue(r['check_in_lat']?.toString() ?? ''),
-        xl.TextCellValue(r['check_in_lng']?.toString() ?? ''),
-        xl.TextCellValue(r['check_out_lat']?.toString() ?? ''),
-        xl.TextCellValue(r['check_out_lng']?.toString() ?? ''),
-      ]);
-    }
-
-    final bytes = Uint8List.fromList(wb.encode() ?? const []);
-    final scope = _scopeLabel().replaceAll(RegExp(r'[^a-zA-Z0-9]+'), '_');
-    await Printing.sharePdf(
-      bytes: bytes,
-      filename:
-          'Attendance_${scope}_${DateFormat('yyyyMMdd').format(_fromDate)}_${DateFormat('yyyyMMdd').format(_toDate)}.xlsx',
+                      return AnimatedContainer(
+                        duration: const Duration(milliseconds: 140),
+                        decoration: BoxDecoration(
+                          color: isIn
+                              ? c.primary.withValues(alpha: 0.06)
+                              : c.surface,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: isIn
+                                ? c.primary.withValues(alpha: 0.4)
+                                : c.outlineVariant.withValues(alpha: 0.5),
+                          ),
+                        ),
+                        child: Column(
+                          children: [
+                            InkWell(
+                              borderRadius: BorderRadius.circular(10),
+                              onTap: () {
+                                setState(() {
+                                  if (isIn) {
+                                    _members.remove(sid);
+                                  } else {
+                                    _members[sid] = {
+                                      'check_in_mode': 'team',
+                                      'office_location_id': _officeId,
+                                    };
+                                  }
+                                });
+                              },
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 10, vertical: 8),
+                                child: Row(
+                                  children: [
+                                    Checkbox(
+                                      value: isIn,
+                                      visualDensity: VisualDensity.compact,
+                                      onChanged: (checked) {
+                                        setState(() {
+                                          if (checked == true) {
+                                            _members[sid] = {
+                                              'check_in_mode': 'team',
+                                              'office_location_id': _officeId,
+                                            };
+                                          } else {
+                                            _members.remove(sid);
+                                          }
+                                        });
+                                      },
+                                    ),
+                                    CircleAvatar(
+                                      radius: 15,
+                                      backgroundColor: isLeader
+                                          ? const Color(0xFFFEF3C7)
+                                          : c.primaryContainer,
+                                      child: Text(
+                                        _initials(name),
+                                        style: TextStyle(
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: isLeader
+                                              ? const Color(0xFFB45309)
+                                              : c.primary,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              Flexible(
+                                                child: Text(
+                                                  name,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                    fontSize: 13,
+                                                    fontWeight: FontWeight.w600,
+                                                  ),
+                                                ),
+                                              ),
+                                              if (isLeader) ...[
+                                                const SizedBox(width: 6),
+                                                Container(
+                                                  padding: const EdgeInsets
+                                                      .symmetric(
+                                                      horizontal: 6,
+                                                      vertical: 1),
+                                                  decoration: BoxDecoration(
+                                                    color: const Color(
+                                                        0xFFFEF3C7),
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            6),
+                                                  ),
+                                                  child: const Text(
+                                                    'Leader',
+                                                    style: TextStyle(
+                                                      fontSize: 9.5,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                      color: Color(0xFFB45309),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ],
+                                          ),
+                                          Text(
+                                            s['role']?.toString() ?? '',
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              color: c.onSurfaceVariant,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            if (isIn)
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                    12, 0, 12, 10),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: DropdownButtonFormField<String>(
+                                        initialValue: mode,
+                                        isDense: true,
+                                        decoration: InputDecoration(
+                                          labelText: 'Override rule',
+                                          isDense: true,
+                                          filled: true,
+                                          fillColor: c.surface,
+                                          contentPadding:
+                                              const EdgeInsets.symmetric(
+                                                  horizontal: 10,
+                                                  vertical: 7),
+                                          border: OutlineInputBorder(
+                                            borderRadius:
+                                                BorderRadius.circular(8),
+                                          ),
+                                        ),
+                                        items: const [
+                                          DropdownMenuItem(
+                                              value: 'team',
+                                              child: Text('Follow Team Rule',
+                                                  style: TextStyle(
+                                                      fontSize: 12))),
+                                          DropdownMenuItem(
+                                              value: 'anywhere',
+                                              child: Text(
+                                                  'Anywhere (GPS saved)',
+                                                  style: TextStyle(
+                                                      fontSize: 12))),
+                                          DropdownMenuItem(
+                                              value: 'office',
+                                              child: Text('Specific Office',
+                                                  style: TextStyle(
+                                                      fontSize: 12))),
+                                        ],
+                                        onChanged: (v) {
+                                          if (v == null) return;
+                                          setState(() {
+                                            _members[sid]!['check_in_mode'] =
+                                                v;
+                                            if (v == 'office' &&
+                                                _members[sid]![
+                                                        'office_location_id'] ==
+                                                    null &&
+                                                widget.offices.isNotEmpty) {
+                                              _members[sid]![
+                                                      'office_location_id'] =
+                                                  widget.offices.first['id']
+                                                      .toString();
+                                            }
+                                          });
+                                        },
+                                      ),
+                                    ),
+                                    if (mode == 'office' &&
+                                        widget.offices.isNotEmpty) ...[
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: DropdownButtonFormField<String>(
+                                          initialValue: widget.offices.any(
+                                                  (o) =>
+                                                      o['id'].toString() ==
+                                                      memberCfg?[
+                                                          'office_location_id'])
+                                              ? memberCfg![
+                                                  'office_location_id']
+                                              : widget.offices.first['id']
+                                                  .toString(),
+                                          isDense: true,
+                                          decoration: InputDecoration(
+                                            labelText: 'Office',
+                                            isDense: true,
+                                            filled: true,
+                                            fillColor: c.surface,
+                                            contentPadding:
+                                                const EdgeInsets.symmetric(
+                                                    horizontal: 10,
+                                                    vertical: 7),
+                                            border: OutlineInputBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(8),
+                                            ),
+                                          ),
+                                          items: widget.offices
+                                              .map((o) => DropdownMenuItem(
+                                                    value: o['id'].toString(),
+                                                    child: Text(
+                                                      o['name']?.toString() ??
+                                                          'Office',
+                                                      overflow: TextOverflow
+                                                          .ellipsis,
+                                                      style: const TextStyle(
+                                                          fontSize: 12),
+                                                    ),
+                                                  ))
+                                              .toList(),
+                                          onChanged: (v) {
+                                            setState(() {
+                                              _members[sid]![
+                                                  'office_location_id'] = v;
+                                            });
+                                          },
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final c = Theme.of(context).colorScheme;
+    final screen = MediaQuery.sizeOf(context);
+    final wide = screen.width >= 760;
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 16),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: c.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: c.outlineVariant),
+    return Dialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      insetPadding: EdgeInsets.symmetric(
+        horizontal: wide ? 32 : 12,
+        vertical: wide ? 24 : 16,
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
+      clipBehavior: Clip.antiAlias,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: wide ? 920 : 540,
+          maxHeight: screen.height * 0.88,
+        ),
+        child: Form(
+          key: _formKey,
+          child: Column(
             children: [
-              Icon(LucideIcons.fileSpreadsheet, size: 19, color: c.primary),
-              const SizedBox(width: 8),
-              const Expanded(
-                child: Text(
-                  'Attendance Reports (Any Date Range)',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              // Clean Header Bar
+              Container(
+                padding: const EdgeInsets.fromLTRB(20, 16, 12, 14),
+                decoration: BoxDecoration(
+                  color: c.surface,
+                  border:
+                      Border(bottom: BorderSide(color: c.outlineVariant)),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(
-            'Generate PDF or Excel reports for an individual user or all users across any custom date range, including captured GPS locations.',
-            style: TextStyle(fontSize: 12, color: c.onSurfaceVariant),
-          ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              OutlinedButton.icon(
-                onPressed: _pickRange,
-                icon: const Icon(LucideIcons.calendarRange, size: 16),
-                label: Text(
-                  '${_dateFmt.format(_fromDate)}  →  ${_dateFmt.format(_toDate)}',
-                  style: const TextStyle(fontSize: 12.5),
-                ),
-              ),
-              SizedBox(
-                width: 220,
-                child: DropdownButtonFormField<String?>(
-                  initialValue: _selectedEmployeeId,
-                  isExpanded: true,
-                  isDense: true,
-                  decoration: const InputDecoration(
-                    labelText: 'User Scope',
-                    isDense: true,
-                    contentPadding:
-                        EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                    border: OutlineInputBorder(),
-                  ),
-                  items: [
-                    const DropdownMenuItem<String?>(
-                      value: null,
-                      child: Text('All Users', style: TextStyle(fontSize: 13)),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: c.primary.withValues(alpha: 0.1),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(LucideIcons.usersRound,
+                          color: c.primary, size: 20),
                     ),
-                    ...widget.staff.map((s) => DropdownMenuItem<String?>(
-                          value: s['id'].toString(),
-                          child: Text(
-                            s['full_name']?.toString() ?? 'Staff',
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 13),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            widget.team != null
+                                ? 'Edit Team'
+                                : 'Create Attendance Team',
+                            style: const TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w700,
+                            ),
                           ),
-                        )),
+                          Text(
+                            'Configure team leader, check-in rule, and members',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: c.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Close',
+                      onPressed: _saving
+                          ? null
+                          : () => Navigator.pop(context, false),
+                      icon: const Icon(LucideIcons.x, size: 20),
+                    ),
                   ],
-                  onChanged: (v) => setState(() {
-                    _selectedEmployeeId = v;
-                    _rows = null;
-                  }),
                 ),
               ),
-              FilledButton.icon(
-                onPressed: _loading ? null : _fetchReport,
-                icon: _loading
-                    ? const SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2, color: Colors.white),
+
+              // Body: 2-column on desktop, stacked scrollable on mobile
+              Expanded(
+                child: wide
+                    ? Padding(
+                        padding: const EdgeInsets.all(18),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            SizedBox(
+                              width: 340,
+                              child: SingleChildScrollView(
+                                child: _buildSettingsPanel(c),
+                              ),
+                            ),
+                            const SizedBox(width: 16),
+                            Expanded(child: _buildMembersPanel(c)),
+                          ],
+                        ),
                       )
-                    : const Icon(LucideIcons.search, size: 16),
-                label: Text(_loading ? 'Loading...' : 'Load'),
+                    : SingleChildScrollView(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _buildSettingsPanel(c),
+                            const SizedBox(height: 14),
+                            SizedBox(
+                              height: 360,
+                              child: _buildMembersPanel(c),
+                            ),
+                          ],
+                        ),
+                      ),
               ),
-              OutlinedButton.icon(
-                onPressed: _loading ? null : _exportExcel,
-                icon: const Icon(LucideIcons.sheet, size: 16),
-                label: const Text('Excel'),
-              ),
-              OutlinedButton.icon(
-                onPressed: _loading ? null : _exportPdf,
-                icon: const Icon(LucideIcons.fileText, size: 16),
-                label: const Text('PDF'),
+
+              // Sticky Footer Bar
+              Container(
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 20, vertical: 12),
+                decoration: BoxDecoration(
+                  color: c.surface,
+                  border: Border(top: BorderSide(color: c.outlineVariant)),
+                ),
+                child: Row(
+                  children: [
+                    Text(
+                      '${_members.length} member${_members.length == 1 ? '' : 's'} assigned',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                        color: c.onSurfaceVariant,
+                      ),
+                    ),
+                    const Spacer(),
+                    TextButton(
+                      onPressed: _saving
+                          ? null
+                          : () => Navigator.pop(context, false),
+                      child: const Text('Cancel'),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton.icon(
+                      onPressed: _saving ? null : _save,
+                      icon: _saving
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2, color: Colors.white),
+                            )
+                          : const Icon(LucideIcons.check, size: 16),
+                      label: Text(_saving ? 'Saving...' : 'Save Team'),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
-          if (_rows != null) ...[
-            const SizedBox(height: 12),
+        ),
+      ),
+    );
+  }
+}
+
+class _ModePill extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _ModePill({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = Theme.of(context).colorScheme;
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+        decoration: BoxDecoration(
+          color: selected ? c.primary : c.surface,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: selected ? c.primary : c.outlineVariant,
+          ),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon,
+                size: 15, color: selected ? c.onPrimary : c.onSurfaceVariant),
+            const SizedBox(width: 6),
             Text(
-              'Loaded ${_rows!.length} record${_rows!.length == 1 ? '' : 's'} for ${_scopeLabel()}.',
+              label,
               style: TextStyle(
                 fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-                color: c.primary,
+                fontWeight: FontWeight.w700,
+                color: selected ? c.onPrimary : c.onSurface,
               ),
             ),
           ],
-        ],
+        ),
       ),
     );
   }

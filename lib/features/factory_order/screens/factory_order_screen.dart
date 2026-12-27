@@ -23,6 +23,7 @@ import '../../../core/widgets/pdf_preview_screen.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/utils/global_click_guard.dart';
 import '../../pipelines/widgets/work_progress_box.dart';
+import '../../warehouse/providers/warehouse_providers.dart';
 
 enum FactoryCustomFieldType {
   text,
@@ -139,6 +140,8 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
   bool _isSavingStoreItems = false;
   bool _isGeneratingStorePdf = false;
   bool _isEditingStore = false;
+  bool _autoFilledFromWarehouse = false;
+  int _warehouseMatchedCount = 0;
 
   // Custom Fields state
   String _customSectionTitle = 'Additional Details';
@@ -219,6 +222,38 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
         List<Map<String, dynamic>>.from(boqRows),
         _existingOrder?.storeItems ?? const [],
       );
+
+      // Auto-populate availability from active Store/Warehouse inventory
+      // so the step is held for observation & approval.
+      if (_existingOrder?.storeBalanceConfirmed != true &&
+          _storeItems.isNotEmpty) {
+        try {
+          final stockMap = await ref
+              .read(warehouseRepositoryProvider)
+              .getActiveStoreStockMap();
+          int matched = 0;
+          for (int i = 0; i < _storeItems.length; i++) {
+            final item = _storeItems[i];
+            final availInStore =
+                stockMap[item.itemName.trim().toLowerCase()] ?? 0;
+            if (availInStore > 0) {
+              final take = availInStore > item.requiredQty
+                  ? item.requiredQty
+                  : availInStore;
+              _storeItems[i] = item.copyWith(
+                isAvailable: true,
+                availQty: take,
+              );
+              _availQtyControllers[i]?.text = _fmtQty(take);
+              matched++;
+            }
+          }
+          _warehouseMatchedCount = matched;
+          _autoFilledFromWarehouse = matched > 0;
+        } catch (_) {
+          // Gracefully continue if warehouse tables are not yet migrated
+        }
+      }
 
       // Load custom field template and values
       await _loadCustomFields();
@@ -2467,6 +2502,50 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (_autoFilledFromWarehouse && !storeConfirmed) ...[
+          Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              color: const Color(0xFFEFF6FF),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFF93C5FD)),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(Icons.storefront_outlined,
+                    size: 20, color: Color(0xFF1D4ED8)),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Auto-fetched from Store / Warehouse — Observation & Approval',
+                        style: TextStyle(
+                          fontFamily: 'Inter',
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF1E3A8A),
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '$_warehouseMatchedCount item${_warehouseMatchedCount == 1 ? '' : 's'} matched active store stock. Review the quantities and click Approve to save and automatically deduct from your Store/Warehouse.',
+                        style: const TextStyle(
+                          fontFamily: 'Inter',
+                          fontSize: 12,
+                          color: Color(0xFF1E40AF),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
         if (canEdit && storeConfirmed) ...[
           Container(
             margin: const EdgeInsets.only(bottom: 10),
@@ -2775,7 +2854,69 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
             ),
           ),
         ],
-        if (allowStoreEdit)
+        if (allowStoreEdit) ...[
+          OutlinedButton.icon(
+            onPressed: (_isSavingStoreItems || _isGeneratingStorePdf)
+                ? null
+                : () async {
+                    try {
+                      final stockMap = await ref
+                          .read(warehouseRepositoryProvider)
+                          .getActiveStoreStockMap();
+                      int matched = 0;
+                      setState(() {
+                        for (int i = 0; i < _storeItems.length; i++) {
+                          final item = _storeItems[i];
+                          final availInStore =
+                              stockMap[item.itemName.trim().toLowerCase()] ?? 0;
+                          if (availInStore > 0) {
+                            final take = availInStore > item.requiredQty
+                                ? item.requiredQty
+                                : availInStore;
+                            _storeItems[i] = item.copyWith(
+                              isAvailable: true,
+                              availQty: take,
+                            );
+                            _availQtyControllers[i]?.text = _fmtQty(take);
+                            matched++;
+                          } else {
+                            _storeItems[i] = item.copyWith(
+                              isAvailable: false,
+                              availQty: 0,
+                            );
+                            _availQtyControllers[i]?.text = '';
+                          }
+                        }
+                        _warehouseMatchedCount = matched;
+                        _autoFilledFromWarehouse = matched > 0;
+                      });
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            behavior: SnackBarBehavior.floating,
+                            content: Text(
+                              matched > 0
+                                  ? 'Synced $matched item(s) from Store / Warehouse.'
+                                  : 'No matching stock found in active Store / Warehouse.',
+                            ),
+                          ),
+                        );
+                      }
+                    } catch (e) {
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Could not sync store stock: $e'),
+                            backgroundColor: AppColors.error,
+                          ),
+                        );
+                      }
+                    }
+                  },
+            icon: const Icon(Icons.sync, size: 17),
+            label: const Text('Re-sync Available Qty from Store'),
+          ),
+          const SizedBox(height: 10),
           ElevatedButton.icon(
             onPressed: (_isSavingStoreItems || _isGeneratingStorePdf)
                 ? null
@@ -2787,11 +2928,11 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
                     child: CircularProgressIndicator(
                         strokeWidth: 2, color: Colors.white),
                   )
-                : const Icon(Icons.picture_as_pdf_outlined),
+                : const Icon(Icons.check_circle_outline),
             label: Text(
               _isSavingStoreItems
-                  ? 'Saving & Moving to Purchase Order...'
-                  : 'Save Store Items, Generate PDF & Move to PO',
+                  ? 'Saving & Deducting Store Stock...'
+                  : 'Verify & Save Store Items',
             ),
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.primary,
@@ -2799,6 +2940,7 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
               padding: const EdgeInsets.symmetric(vertical: 14),
             ),
           ),
+        ],
         const SizedBox(height: 10),
         OutlinedButton.icon(
           onPressed: (_isSavingStoreItems || _isGeneratingStorePdf)
@@ -2867,25 +3009,59 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
       _existingOrder = FactoryOrder.fromJson(
         Map<String, dynamic>.from(saved as Map),
       );
+
+      // Automatically deduct approved quantities from active Store/Warehouse(s)
+      // and log each deduction in the item's UPI-style timeline.
+      try {
+        await supabase.rpc('deduct_warehouse_stock_for_deal', params: {
+          'p_pipeline_id': widget.pipelineId,
+          'p_store_items': storeJson,
+        });
+        ref.invalidate(warehousesProvider);
+      } catch (_) {
+        // Gracefully skip if warehouse migration has not yet been applied
+      }
+
       final itemsForPo = _storeItems.where((i) => i.balanceQty > 0).toList();
 
       ref.invalidate(pipelineDetailProvider(widget.pipelineId));
 
       if (mounted) {
         setState(() => _isEditingStore = false);
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              itemsForPo.isEmpty
-                  ? 'Store items saved! All items are available in store.'
-                  : 'Store items saved & ${itemsForPo.length} balance item(s) moved to Purchase Order (Step 5).',
+        final summaryText = itemsForPo.isEmpty
+            ? 'Store items verified & saved! All items are available in store and stock has been auto-deducted.'
+            : 'Store items verified & saved! Stock has been auto-deducted and ${itemsForPo.length} balance item(s) moved to Purchase Order (Step 5).';
+        final generateNow = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            shape:
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            title: const Row(
+              children: [
+                Icon(Icons.check_circle_outline,
+                    color: AppColors.success, size: 22),
+                SizedBox(width: 8),
+                Text('Store Items Saved'),
+              ],
             ),
-            backgroundColor: AppColors.success,
+            content: Text(summaryText),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Done'),
+              ),
+              FilledButton.icon(
+                onPressed: () => Navigator.pop(ctx, true),
+                icon: const Icon(Icons.picture_as_pdf_outlined, size: 17),
+                label: const Text('Generate PDF'),
+              ),
+            ],
           ),
         );
+        if (generateNow == true && mounted) {
+          await _previewStoreItemsPdf();
+        }
       }
-
-      await _previewStoreItemsPdf();
     } catch (e) {
       if (mounted) {
         setState(() => _isEditingStore = false);

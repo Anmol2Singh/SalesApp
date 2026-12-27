@@ -56,6 +56,7 @@ class AttendanceEmployeeDashboardScreen extends ConsumerWidget {
             }),
             main: [
               _TodayCard(home),
+              if (home.isTeamLeader) _LeaderTeamPunchSection(home),
               if (home.team)
                 _Surface(
                     Column(children: [
@@ -211,7 +212,7 @@ class _TodayCard extends StatelessWidget {
                         }),
                         Text(_date(h.record?.attendanceDate ?? h.day),
                             style: _type(14, color: const Color(0xffe6e5ff))),
-                        if (h.ready && !h.weeklyOff) ...[
+                        if (h.ready || h.isTeamLeader) ...[
                           const SizedBox(height: 22),
                           FilledButton.icon(
                               onPressed: () =>
@@ -224,11 +225,17 @@ class _TodayCard extends StatelessWidget {
                               iconAlignment: IconAlignment.end,
                               icon:
                                   const Icon(LucideIcons.arrowRight, size: 18),
-                              label: Text(h.working
-                                  ? 'Manage shift'
-                                  : h.record == null
-                                      ? 'Go to check-in'
-                                      : 'View shift'))
+                              label: Text(h.isTeamLeader
+                                  ? 'Team check-in'
+                                  : h.isManagedByLeader
+                                      ? 'View status'
+                                      : h.working
+                                          ? 'Manage shift'
+                                          : h.record == null
+                                              ? (h.isOffDay
+                                                  ? 'Check in (Overtime)'
+                                                  : 'Go to check-in')
+                                              : 'View shift'))
                         ],
                       ]))),
           Padding(

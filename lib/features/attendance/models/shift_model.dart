@@ -64,7 +64,6 @@ class EmployeeShift {
         if (flexibleStart) 'Check in $timeWindow' else timeWindow,
         durationLabel,
         if (!flexibleStart) '$gracePeriodMinutes min grace',
-        if (sundayOff) 'Sunday off'
       ].join(' · ');
 
   Map<String, dynamic> toJson() {

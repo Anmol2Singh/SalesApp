@@ -70,7 +70,7 @@ class _SetupState extends ConsumerState<AttendanceAdminDashboardScreen> {
                                 title: Text(o['name']),
                                 trailing: editButton('office', o, data),
                                 subtitle: Text(
-                                    '${o['address']}\n${o['latitude']}, ${o['longitude']} · ${o['geofence_radius_meters']} m')),
+                                    '${o['address']}\n${o['latitude']}, ${o['longitude']} · ${o['geofence_radius_meters']} m · Off: ${OfficeLocation.fromJson(o).offDaysLabel}')),
                           TextButton.icon(
                               onPressed: () => _edit('office', data),
                               icon: const Icon(Icons.add_location_alt_outlined),
@@ -146,13 +146,21 @@ class _SetupDialogState extends ConsumerState<_SetupDialog> {
     final p = widget.item;
     if (p == null) return;
     if (widget.action == 'office') {
+      final rawOff = p['off_days'];
+      final parsedOff = rawOff is List
+          ? rawOff
+              .map((e) => (e as num).toInt())
+              .where((d) => d >= 1 && d <= 7)
+              .toList()
+          : <int>[];
       values.addAll({
         'id': p['id'],
         'name': p['name'],
         'address': p['address'],
         'lat': p['latitude'],
         'lng': p['longitude'],
-        'radius': p['geofence_radius_meters']
+        'radius': p['geofence_radius_meters'],
+        'off_days': parsedOff,
       });
     } else if (widget.action == 'shift') {
       final shift = EmployeeShift.fromJson(p);
@@ -164,7 +172,6 @@ class _SetupDialogState extends ConsumerState<_SetupDialog> {
         'hours': shift.requiredHours,
         'grace': shift.gracePeriodMinutes,
         'flexible_start': shift.flexibleStart,
-        'sunday_off': shift.sundayOff
       });
     } else {
       for (final k in [
@@ -334,6 +341,54 @@ class _SetupDialogState extends ConsumerState<_SetupDialog> {
                                 _field('lng', 'Longitude', number: true),
                                 _field('radius', 'Radius in metres',
                                     initial: '150', number: true),
+                                const SizedBox(height: 4),
+                                const Text(
+                                  'Weekly off days (followed by teams using this office)',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: [
+                                    for (final entry
+                                        in OfficeLocation.dayLabels.entries)
+                                      FilterChip(
+                                        label: Text(entry.value),
+                                        selected: ((values['off_days']
+                                                    as List<int>?) ??
+                                                const <int>[])
+                                            .contains(entry.key),
+                                        onSelected: (selected) {
+                                          setState(() {
+                                            final next = <int>[
+                                              ...((values['off_days']
+                                                      as List<int>?) ??
+                                                  const <int>[])
+                                            ];
+                                            if (selected) {
+                                              if (!next.contains(entry.key)) {
+                                                next.add(entry.key);
+                                              }
+                                            } else {
+                                              next.remove(entry.key);
+                                            }
+                                            next.sort();
+                                            values['off_days'] = next;
+                                          });
+                                        },
+                                      ),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  'Check-in is still allowed on off days and will be counted as Overtime.',
+                                  style: _muted(context, 11.5),
+                                ),
+                                const SizedBox(height: 8),
                               ] else ...[
                                 _field('start', 'Start · HH:mm IST',
                                     initial: '09:00'),
@@ -349,7 +404,6 @@ class _SetupDialogState extends ConsumerState<_SetupDialog> {
                                     initial: '15', number: true),
                                 _option('flexible_start',
                                     'Start at check-in and count required hours'),
-                                _option('sunday_off', 'Sunday off'),
                                 const Text(
                                     'Only logged breaks reduce worked time. Less than half the required hours counts as a half day.'),
                               ],
