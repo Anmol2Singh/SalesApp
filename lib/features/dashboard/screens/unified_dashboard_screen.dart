@@ -1219,6 +1219,13 @@ class _UnifiedQuickActionsGrid extends ConsumerWidget {
                 color: const Color(0xFFEC4899),
                 onTap: () => context.push(AppRoutes.manageBoqItems),
               ),
+            if (hasFactory)
+              _QuickActionBtn(
+                label: 'Checklists',
+                icon: Icons.checklist_outlined,
+                color: const Color(0xFF2563EB),
+                onTap: () => context.push(AppRoutes.factoryChecklists),
+              ),
           ],
         ),
       ]);

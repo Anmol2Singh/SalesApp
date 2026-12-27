@@ -727,4 +727,29 @@ class WarehouseRepository {
     }
     return map;
   }
+
+  /// Fetch quantities already deducted from Store/Warehouse(s) for a specific deal/pipeline,
+  /// keyed by lowercased trimmed item_name.
+  Future<Map<String, double>> getDeductedStockForDeal(String pipelineId) async {
+    final rows = await _supabase
+        .from('warehouse_stock_transactions')
+        .select('change_qty, warehouse_items!inner(item_name)')
+        .eq('reference_type', 'pipeline')
+        .eq('reference_id', pipelineId)
+        .eq('transaction_type', 'deal_deduction');
+
+    final map = <String, double>{};
+    for (final r in (rows as List)) {
+      final wi = r['warehouse_items'];
+      final rawName = wi is Map ? wi['item_name']?.toString() : null;
+      final name = (rawName ?? '').trim().toLowerCase();
+      if (name.isEmpty) continue;
+      final change = (r['change_qty'] as num?)?.toDouble() ?? 0;
+      final deducted = change < 0 ? -change : 0.0;
+      if (deducted > 0) {
+        map[name] = (map[name] ?? 0) + deducted;
+      }
+    }
+    return map;
+  }
 }

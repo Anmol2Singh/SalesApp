@@ -1,5 +1,6 @@
 // lib/features/project_manager/presentation/screens/pm_loan_accounts_screen.dart
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,6 +10,7 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:printing/printing.dart';
 
 import '../../../../core/widgets/data_refresh_button.dart';
+import '../../../../core/widgets/export_preview_dialog.dart';
 import '../../../../core/widgets/pdf_preview_screen.dart';
 import '../../data/models/pm_loan_account.dart';
 import '../../data/services/pm_loan_export_service.dart';
@@ -107,11 +109,155 @@ class _PmLoanAccountsScreenState extends ConsumerState<PmLoanAccountsScreen> {
       accounts: accounts,
       companyName: company.name,
     );
-    await Printing.sharePdf(
-      bytes: bytes,
-      filename:
-          'Loan_Portfolio_${DateFormat('yyyyMMdd').format(DateTime.now())}.xlsx',
+    final fileName =
+        'Loan_Accounts_${DateFormat('yyyyMMdd').format(DateTime.now())}.xlsx';
+    final previewRows = PmLoanExportService.buildPortfolioPreviewRows(accounts);
+    if (!mounted) return;
+    await ExportPreviewDialog.show(
+      context,
+      title: '${company.name} - Loan Accounts Register',
+      fileName: fileName,
+      headers: PmLoanExportService.portfolioExcelHeaders,
+      rows: previewRows,
+      fileBytes: bytes,
     );
+  }
+
+  Future<void> _downloadImportTemplate() async {
+    final company = ref.read(pmActiveCompanyProvider);
+    final bytes = PmLoanExportService.generateImportTemplateExcel(
+      companyName: company.name,
+    );
+    const fileName = 'Loan_Accounts_Import_Template.xlsx';
+    if (!mounted) return;
+    await ExportPreviewDialog.show(
+      context,
+      title: 'Loan Accounts Import Template',
+      fileName: fileName,
+      headers: PmLoanExportService.portfolioExcelHeaders.sublist(1),
+      rows: const [
+        [
+          'Loan',
+          'Auto Loan',
+          '',
+          '₹ 14,00,000',
+          '08-Feb-22',
+          '₹ 67,000',
+          '60408849557',
+          'PERFECT ENGINEERING',
+          'BOM',
+          'Solar',
+          '',
+          'perfectsolarindia@gmail.com',
+          '',
+        ],
+        [
+          'Loan CC',
+          'CC',
+          '29-May-18',
+          '₹ 1,30,00,000',
+          '05-Jun-26',
+          '₹ 8,500',
+          '60307957012',
+          'INSIYA TRADING CORPORATION',
+          'BOM',
+          'Trading',
+          '',
+          'insiyaindia@gmail.com',
+          '',
+        ],
+      ],
+      fileBytes: bytes,
+    );
+  }
+
+  Future<void> _importPortfolioExcel(List<PmLoanAccount> existing) async {
+    try {
+      final files = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['xlsx'],
+      );
+      if (files.isEmpty) return;
+      final bytes = await files.first.readAsBytes();
+      if (bytes.isEmpty) {
+        throw StateError('Could not read the selected Excel file.');
+      }
+
+      final company = ref.read(pmActiveCompanyProvider);
+      final rows = PmLoanExportService.parseImportExcel(
+        bytes: bytes,
+        companyId: company.id,
+      );
+      if (rows.isEmpty) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('No valid loan rows found in Excel.')),
+          );
+        }
+        return;
+      }
+
+      final repo = ref.read(pmLoanRepositoryProvider);
+      final existingByAcno = <String, PmLoanAccount>{};
+      for (final a in existing) {
+        final acno = (a.loanAccountNumber ?? '').trim().toLowerCase();
+        if (acno.isNotEmpty) existingByAcno[acno] = a;
+      }
+
+      int added = 0;
+      int updated = 0;
+      for (final row in rows) {
+        final acno = (row['loan_account_number']?.toString() ?? '')
+            .trim()
+            .toLowerCase();
+        final match = acno.isNotEmpty ? existingByAcno[acno] : null;
+        if (match != null) {
+          await repo.updateAccount(match.id, row);
+          updated++;
+        } else {
+          await repo.createAccount(row);
+          added++;
+        }
+      }
+
+      ref.invalidate(pmLoanAccountsListProvider);
+      if (!mounted) return;
+      showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: const Row(
+            children: [
+              Icon(LucideIcons.circleCheck, color: Color(0xFF16A34A), size: 22),
+              SizedBox(width: 8),
+              Text('Loan Import Complete'),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Added: $added new loan account(s)'),
+              const SizedBox(height: 4),
+              Text('Updated: $updated existing account(s) (matched by ACNO)'),
+            ],
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Done'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Import failed: $e')),
+        );
+      }
+    }
   }
 
   Future<void> _exportAccountPdf(PmLoanAccount account) async {
@@ -426,13 +572,39 @@ class _PmLoanAccountsScreenState extends ConsumerState<PmLoanAccountsScreen> {
                   if (!isCompact) ...[
                     PmButton(
                       variant: PmButtonVariant.outline,
+                      onPressed: _downloadImportTemplate,
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(LucideIcons.fileSpreadsheet, size: 14),
+                          SizedBox(width: 6),
+                          Text('Template'),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    PmButton(
+                      variant: PmButtonVariant.outline,
+                      onPressed: () => _importPortfolioExcel(filtered),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(LucideIcons.fileUp, size: 14),
+                          SizedBox(width: 6),
+                          Text('Import'),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    PmButton(
+                      variant: PmButtonVariant.outline,
                       onPressed: filtered.isEmpty
                           ? null
                           : () => _exportPortfolioExcel(filtered),
                       child: const Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(LucideIcons.sheet, size: 14),
+                          Icon(Icons.table_view_rounded, size: 15),
                           SizedBox(width: 6),
                           Text('Excel'),
                         ],
@@ -447,7 +619,7 @@ class _PmLoanAccountsScreenState extends ConsumerState<PmLoanAccountsScreen> {
                       child: const Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(LucideIcons.fileText, size: 14),
+                          Icon(Icons.picture_as_pdf_rounded, size: 15),
                           SizedBox(width: 6),
                           Text('PDF'),
                         ],
@@ -455,19 +627,68 @@ class _PmLoanAccountsScreenState extends ConsumerState<PmLoanAccountsScreen> {
                     ),
                     const SizedBox(width: 8),
                   ] else ...[
-                    IconButton(
-                      icon: const Icon(LucideIcons.sheet, size: 18),
-                      tooltip: 'Export Excel',
-                      onPressed: filtered.isEmpty
-                          ? null
-                          : () => _exportPortfolioExcel(filtered),
-                    ),
-                    IconButton(
-                      icon: const Icon(LucideIcons.fileText, size: 18),
-                      tooltip: 'Export PDF',
-                      onPressed: filtered.isEmpty
-                          ? null
-                          : () => _exportPortfolioPdf(filtered),
+                    PopupMenuButton<String>(
+                      tooltip: 'Import / Export',
+                      icon: const Icon(Icons.more_vert, size: 20),
+                      onSelected: (v) {
+                        if (v == 'template') _downloadImportTemplate();
+                        if (v == 'import') _importPortfolioExcel(filtered);
+                        if (v == 'excel' && filtered.isNotEmpty) {
+                          _exportPortfolioExcel(filtered);
+                        }
+                        if (v == 'pdf' && filtered.isNotEmpty) {
+                          _exportPortfolioPdf(filtered);
+                        }
+                      },
+                      itemBuilder: (_) => [
+                        const PopupMenuItem(
+                          value: 'template',
+                          child: Row(
+                            children: [
+                              Icon(LucideIcons.fileSpreadsheet,
+                                  size: 16, color: Color(0xFF0284C7)),
+                              SizedBox(width: 10),
+                              Text('Import Template'),
+                            ],
+                          ),
+                        ),
+                        const PopupMenuItem(
+                          value: 'import',
+                          child: Row(
+                            children: [
+                              Icon(LucideIcons.fileUp,
+                                  size: 16, color: Color(0xFF15803D)),
+                              SizedBox(width: 10),
+                              Text('Import Excel'),
+                            ],
+                          ),
+                        ),
+                        const PopupMenuDivider(),
+                        PopupMenuItem(
+                          value: 'excel',
+                          enabled: filtered.isNotEmpty,
+                          child: const Row(
+                            children: [
+                              Icon(Icons.table_view_rounded,
+                                  size: 16, color: Color(0xFF2563EB)),
+                              SizedBox(width: 10),
+                              Text('Export Excel'),
+                            ],
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: 'pdf',
+                          enabled: filtered.isNotEmpty,
+                          child: const Row(
+                            children: [
+                              Icon(Icons.picture_as_pdf_rounded,
+                                  size: 16, color: Color(0xFFDC2626)),
+                              SizedBox(width: 10),
+                              Text('Export PDF'),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                   PmButton(
@@ -1618,15 +1839,23 @@ class _LoanAccountFormDialogState
   late final TextEditingController _lanCtrl;
   late final TextEditingController _sanctionedCtrl;
   late final TextEditingController _disbursedCtrl;
+  late final TextEditingController _recoveryCtrl;
+  late final TextEditingController _firmCtrl;
+  late final TextEditingController _submissionCtrl;
+  late final TextEditingController _emailCtrl;
+  late final TextEditingController _statementCtrl;
   late final TextEditingController _rateCtrl;
   late final TextEditingController _tenureCtrl;
   late final TextEditingController _emiCtrl;
   late final TextEditingController _dueDayCtrl;
   late final TextEditingController _notesCtrl;
 
+  String _acType = PmLoanTypes.acTypes.first;
   String _loanType = PmLoanTypes.all.first;
   String _rateType = PmLoanTypes.rateTypes.first;
   String _status = PmLoanTypes.statuses.first;
+  DateTime? _startDate;
+  DateTime? _sanctionDate;
   DateTime? _disbursalDate;
   DateTime? _maturityDate;
   bool _saving = false;
@@ -1647,6 +1876,14 @@ class _LoanAccountFormDialogState
         text: e != null && e.disbursedAmount > 0
             ? e.disbursedAmount.toStringAsFixed(0)
             : '');
+    _recoveryCtrl = TextEditingController(
+        text: e != null && e.totalRecovery > 0
+            ? e.totalRecovery.toStringAsFixed(0)
+            : '');
+    _firmCtrl = TextEditingController(text: e?.firmName ?? '');
+    _submissionCtrl = TextEditingController(text: e?.submissionAtBank ?? '');
+    _emailCtrl = TextEditingController(text: e?.emailId ?? '');
+    _statementCtrl = TextEditingController(text: e?.statementStatus ?? '');
     _rateCtrl = TextEditingController(
         text: e != null && e.interestRate > 0 ? e.interestRate.toString() : '');
     _tenureCtrl = TextEditingController(
@@ -1659,9 +1896,12 @@ class _LoanAccountFormDialogState
         TextEditingController(text: e?.dueDay != null ? '${e!.dueDay}' : '');
     _notesCtrl = TextEditingController(text: e?.notes ?? '');
     if (e != null) {
+      _acType = e.acType;
       _loanType = e.loanType;
       _rateType = e.rateType;
       _status = e.status;
+      _startDate = e.emiStartDate;
+      _sanctionDate = e.sanctionDate;
       _disbursalDate = e.disbursalDate;
       _maturityDate = e.maturityDate;
     }
@@ -1675,6 +1915,11 @@ class _LoanAccountFormDialogState
     _lanCtrl.dispose();
     _sanctionedCtrl.dispose();
     _disbursedCtrl.dispose();
+    _recoveryCtrl.dispose();
+    _firmCtrl.dispose();
+    _submissionCtrl.dispose();
+    _emailCtrl.dispose();
+    _statementCtrl.dispose();
     _rateCtrl.dispose();
     _tenureCtrl.dispose();
     _emiCtrl.dispose();
@@ -1692,6 +1937,7 @@ class _LoanAccountFormDialogState
       final disbursed = double.tryParse(_disbursedCtrl.text.trim()) ?? sanctioned;
       final data = <String, dynamic>{
         'company_id': company.id,
+        'ac_type': _acType,
         'account_name': _nameCtrl.text.trim(),
         'lender_name': _lenderCtrl.text.trim(),
         'branch': _branchCtrl.text.trim().isEmpty ? null : _branchCtrl.text.trim(),
@@ -1700,11 +1946,22 @@ class _LoanAccountFormDialogState
         'loan_type': _loanType,
         'sanctioned_amount': sanctioned,
         'disbursed_amount': disbursed,
+        'total_recovery': double.tryParse(_recoveryCtrl.text.trim()) ?? 0,
+        'firm_name': _firmCtrl.text.trim().isEmpty ? null : _firmCtrl.text.trim(),
+        'submission_at_bank': _submissionCtrl.text.trim().isEmpty
+            ? null
+            : _submissionCtrl.text.trim(),
+        'email_id': _emailCtrl.text.trim().isEmpty ? null : _emailCtrl.text.trim(),
+        'statement_status': _statementCtrl.text.trim().isEmpty
+            ? null
+            : _statementCtrl.text.trim(),
         'interest_rate': double.tryParse(_rateCtrl.text.trim()) ?? 0,
         'rate_type': _rateType,
         'tenure_months': int.tryParse(_tenureCtrl.text.trim()) ?? 0,
         'emi_amount': double.tryParse(_emiCtrl.text.trim()) ?? 0,
         'due_day': int.tryParse(_dueDayCtrl.text.trim()),
+        'emi_start_date': _startDate?.toIso8601String().split('T').first,
+        'sanction_date': _sanctionDate?.toIso8601String().split('T').first,
         'disbursal_date': _disbursalDate?.toIso8601String().split('T').first,
         'maturity_date': _maturityDate?.toIso8601String().split('T').first,
         'status': _status,
@@ -1740,7 +1997,7 @@ class _LoanAccountFormDialogState
         style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
       ),
       content: SizedBox(
-        width: 540,
+        width: 560,
         child: Form(
           key: _formKey,
           child: SingleChildScrollView(
@@ -1750,14 +2007,151 @@ class _LoanAccountFormDialogState
                 TextFormField(
                   controller: _nameCtrl,
                   decoration: const InputDecoration(
-                    labelText: 'Account Name / Label *',
-                    hintText: 'e.g. HDFC Factory Term Loan',
+                    labelText: 'CUST_NAME / Account Name *',
+                    hintText: 'e.g. PERFECT ENGINEERING',
                     isDense: true,
                     border: OutlineInputBorder(),
                   ),
                   validator: (v) =>
                       v == null || v.trim().isEmpty ? 'Required' : null,
                 ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        initialValue: PmLoanTypes.acTypes.contains(_acType)
+                            ? _acType
+                            : PmLoanTypes.acTypes.first,
+                        decoration: const InputDecoration(
+                          labelText: 'A/C Type',
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                        ),
+                        items: PmLoanTypes.acTypes
+                            .map((t) =>
+                                DropdownMenuItem(value: t, child: Text(t)))
+                            .toList(),
+                        onChanged: (v) =>
+                            setState(() => _acType = v ?? _acType),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextFormField(
+                        controller: _firmCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Firm',
+                          hintText: 'e.g. Solar / Trading',
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextFormField(
+                        controller: _recoveryCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        decoration: const InputDecoration(
+                          labelText: 'Total Recovery (₹)',
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextFormField(
+                        controller: _emailCtrl,
+                        keyboardType: TextInputType.emailAddress,
+                        decoration: const InputDecoration(
+                          labelText: 'Email ID',
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        icon: const Icon(LucideIcons.calendar, size: 15),
+                        label: Text(
+                          _startDate != null
+                              ? 'Start: ${df.format(_startDate!)}'
+                              : 'Start Date',
+                          style: const TextStyle(fontSize: 12.5),
+                        ),
+                        onPressed: () async {
+                          final p = await showDatePicker(
+                            context: context,
+                            initialDate: _startDate ?? DateTime.now(),
+                            firstDate: DateTime(2005),
+                            lastDate: DateTime(2050),
+                          );
+                          if (p != null) setState(() => _startDate = p);
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        icon: const Icon(LucideIcons.calendar, size: 15),
+                        label: Text(
+                          _sanctionDate != null
+                              ? 'Sanction: ${df.format(_sanctionDate!)}'
+                              : 'Sanction Date',
+                          style: const TextStyle(fontSize: 12.5),
+                        ),
+                        onPressed: () async {
+                          final p = await showDatePicker(
+                            context: context,
+                            initialDate: _sanctionDate ?? DateTime.now(),
+                            firstDate: DateTime(2005),
+                            lastDate: DateTime(2050),
+                          );
+                          if (p != null) setState(() => _sanctionDate = p);
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextFormField(
+                        controller: _submissionCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Submission at bank',
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: TextFormField(
+                        controller: _statementCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Statement status',
+                          isDense: true,
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
                 const SizedBox(height: 10),
                 Row(
                   children: [
@@ -2167,7 +2561,9 @@ class _LoanTransactionDialogState
               'company_id': company.id,
               'date': _date.toIso8601String().split('T').first,
               'sr_no': nextSr,
-              'firm_name': company.name,
+              'firm_name': (widget.account.firmName ?? '').trim().isNotEmpty
+                  ? widget.account.firmName!.trim()
+                  : company.name,
               'party_name': widget.account.accountName,
               'payment_mode': _paymentMode,
               'transaction_name': _entryType,
@@ -2184,6 +2580,20 @@ class _LoanTransactionDialogState
         }
       }
 
+      // Keep total_recovery synced on the parent loan account for the Excel register
+      if (!isDisbursal) {
+        try {
+          final currentRec = widget.account.totalRecovery > 0
+              ? widget.account.totalRecovery
+              : widget.account.totalDebited;
+          final delta =
+              widget.editing != null ? (tot - widget.editing!.totalAmount) : tot;
+          final nextRec = (currentRec + delta).clamp(0.0, double.infinity);
+          await repo.updateAccount(
+              widget.account.id, {'total_recovery': nextRec});
+        } catch (_) {}
+      }
+
       ref.invalidate(pmLoanAccountsListProvider);
       if (mounted) Navigator.pop(context);
     } catch (e) {
@@ -2197,236 +2607,516 @@ class _LoanTransactionDialogState
     }
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final isDisbursal = _entryType == 'Disbursal (Credit)';
-    return AlertDialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      title: Text(
-        widget.editing != null
-            ? 'Edit Loan Entry'
-            : 'Add Debit / Entry · ${widget.account.accountName}',
-        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+  Widget _sectionBox({required String label, required IconData icon, required List<Widget> children}) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
       ),
-      content: SizedBox(
-        width: 480,
-        child: Form(
-          key: _formKey,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Row(
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        icon: const Icon(LucideIcons.calendar, size: 15),
-                        label: Text(DateFormat('dd MMM yyyy').format(_date)),
-                        onPressed: () async {
-                          final picked = await showDatePicker(
-                            context: context,
-                            initialDate: _date,
-                            firstDate: DateTime(2015),
-                            lastDate: DateTime(2045),
-                          );
-                          if (picked != null) setState(() => _date = picked);
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        initialValue: _entryType,
-                        isExpanded: true,
-                        decoration: const InputDecoration(
-                          labelText: 'Entry Type',
-                          isDense: true,
-                          border: OutlineInputBorder(),
-                        ),
-                        items: PmLoanTypes.entryTypes
-                            .map((t) => DropdownMenuItem(
-                                value: t,
-                                child: Text(t,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(fontSize: 12.5))))
-                            .toList(),
-                        onChanged: (v) {
-                          if (v != null) setState(() => _entryType = v);
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                if (!isDisbursal) ...[
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextFormField(
-                          controller: _principalCtrl,
-                          keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true),
-                          onChanged: (_) => _recalcTotalFromSplit(),
-                          decoration: const InputDecoration(
-                            labelText: 'Principal (₹)',
-                            isDense: true,
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: TextFormField(
-                          controller: _interestCtrl,
-                          keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true),
-                          onChanged: (_) => _recalcTotalFromSplit(),
-                          decoration: const InputDecoration(
-                            labelText: 'Interest (₹)',
-                            isDense: true,
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: TextFormField(
-                          controller: _chargesCtrl,
-                          keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true),
-                          onChanged: (_) => _recalcTotalFromSplit(),
-                          decoration: const InputDecoration(
-                            labelText: 'Charges (₹)',
-                            isDense: true,
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                ],
-                Row(
-                  children: [
-                    Expanded(
-                      flex: 2,
-                      child: TextFormField(
-                        controller: _totalCtrl,
-                        keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true),
-                        decoration: const InputDecoration(
-                          labelText: 'Total Amount (₹) *',
-                          isDense: true,
-                          border: OutlineInputBorder(),
-                        ),
-                        validator: (v) =>
-                            (double.tryParse(v?.trim() ?? '') ?? 0) <= 0
-                                ? 'Required'
-                                : null,
-                      ),
-                    ),
-                    if (_entryType == 'EMI Payment') ...[
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: TextFormField(
-                          controller: _emiNoCtrl,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                            labelText: 'EMI #',
-                            isDense: true,
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: DropdownButtonFormField<String>(
-                        initialValue: _paymentMode,
-                        isExpanded: true,
-                        decoration: const InputDecoration(
-                          labelText: 'Payment Mode',
-                          isDense: true,
-                          border: OutlineInputBorder(),
-                        ),
-                        items: PmLoanTypes.paymentModes
-                            .map((m) => DropdownMenuItem(
-                                value: m,
-                                child: Text(m,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(fontSize: 12.5))))
-                            .toList(),
-                        onChanged: (v) {
-                          if (v != null) setState(() => _paymentMode = v);
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: TextFormField(
-                        controller: _paidFromCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Paid From Bank',
-                          isDense: true,
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                TextFormField(
-                  controller: _refCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'UTR / Cheque / Ref No.',
-                    isDense: true,
-                    border: OutlineInputBorder(),
+                Icon(icon, size: 14, color: const Color(0xFF1E3A8A)),
+                const SizedBox(width: 6),
+                Text(
+                  label,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF1E293B),
+                    letterSpacing: 0.3,
                   ),
                 ),
-                const SizedBox(height: 10),
-                TextFormField(
-                  controller: _particularsCtrl,
-                  maxLines: 2,
-                  decoration: const InputDecoration(
-                    labelText: 'Particulars / Remarks',
-                    isDense: true,
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                if (widget.editing == null) ...[
-                  const SizedBox(height: 6),
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    dense: true,
-                    controlAffinity: ListTileControlAffinity.leading,
-                    value: _syncToDailyTx,
-                    title: const Text(
-                      'Also record in Daily Transactions',
-                      style: TextStyle(fontSize: 12.5),
-                    ),
-                    onChanged: (v) =>
-                        setState(() => _syncToDailyTx = v == true),
-                  ),
-                ],
               ],
             ),
           ),
+          ...children,
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDisbursal = _entryType == 'Disbursal (Credit)';
+    final acc = widget.account;
+    final money = NumberFormat('#,##,##0', 'en_IN');
+    final enteredAmt = double.tryParse(_totalCtrl.text.trim()) ?? 0;
+    final baseRecovery =
+        acc.totalRecovery > 0 ? acc.totalRecovery : acc.totalDebited;
+    final previewRecovery = isDisbursal
+        ? baseRecovery
+        : (baseRecovery +
+                (widget.editing != null
+                    ? (enteredAmt - widget.editing!.totalAmount)
+                    : enteredAmt))
+            .clamp(0.0, double.infinity);
+
+    final metaParts = [
+      acc.lenderName,
+      if ((acc.loanAccountNumber ?? '').trim().isNotEmpty)
+        acc.loanAccountNumber!.trim(),
+      acc.acType,
+      if ((acc.firmName ?? '').trim().isNotEmpty) acc.firmName!.trim(),
+    ].join('  •  ');
+
+    return Dialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      clipBehavior: Clip.antiAlias,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: 540,
+          maxHeight: MediaQuery.sizeOf(context).height * 0.90,
+        ),
+        child: Form(
+          key: _formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // Clean Header Bar
+              Container(
+                padding: const EdgeInsets.fromLTRB(18, 14, 10, 12),
+                decoration: const BoxDecoration(
+                  color: Color(0xFF1E1B4B),
+                ),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(LucideIcons.indianRupee,
+                          color: Colors.white, size: 18),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            widget.editing != null
+                                ? 'Edit Loan Entry'
+                                : 'Add Debit / Recovery',
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${acc.accountName}  |  $metaParts',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: Colors.white70,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Close',
+                      color: Colors.white70,
+                      onPressed:
+                          _saving ? null : () => Navigator.pop(context),
+                      icon: const Icon(LucideIcons.x, size: 19),
+                    ),
+                  ],
+                ),
+              ),
+
+              // Body
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // Live summary strip aligned with Excel columns
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 9),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFEEF2FF),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text('Sanction Amount',
+                                      style: TextStyle(
+                                          fontSize: 10.5,
+                                          color: Color(0xFF4338CA),
+                                          fontWeight: FontWeight.w600)),
+                                  Text(
+                                    '₹ ${money.format(acc.sanctionedAmount)}',
+                                    style: const TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w800,
+                                      color: Color(0xFF1E1B4B),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 9),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFECFDF5),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text('Total Recovery (After Save)',
+                                      style: TextStyle(
+                                          fontSize: 10.5,
+                                          color: Color(0xFF047857),
+                                          fontWeight: FontWeight.w600)),
+                                  Text(
+                                    '₹ ${money.format(previewRecovery)}',
+                                    style: const TextStyle(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w800,
+                                      color: Color(0xFF065F46),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+
+                      _sectionBox(
+                        label: 'ENTRY DETAILS',
+                        icon: LucideIcons.calendar,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: OutlinedButton.icon(
+                                  style: OutlinedButton.styleFrom(
+                                    backgroundColor: Colors.white,
+                                    padding: const EdgeInsets.symmetric(
+                                        vertical: 12, horizontal: 10),
+                                  ),
+                                  icon: const Icon(LucideIcons.calendar,
+                                      size: 15),
+                                  label: Text(
+                                      DateFormat('dd MMM yyyy').format(_date)),
+                                  onPressed: () async {
+                                    final picked = await showDatePicker(
+                                      context: context,
+                                      initialDate: _date,
+                                      firstDate: DateTime(2015),
+                                      lastDate: DateTime(2045),
+                                    );
+                                    if (picked != null) {
+                                      setState(() => _date = picked);
+                                    }
+                                  },
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: DropdownButtonFormField<String>(
+                                  initialValue: _entryType,
+                                  isExpanded: true,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Entry Type',
+                                    isDense: true,
+                                    filled: true,
+                                    fillColor: Colors.white,
+                                    border: OutlineInputBorder(),
+                                  ),
+                                  items: PmLoanTypes.entryTypes
+                                      .map((t) => DropdownMenuItem(
+                                          value: t,
+                                          child: Text(t,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                  fontSize: 12.5))))
+                                      .toList(),
+                                  onChanged: (v) {
+                                    if (v != null) {
+                                      setState(() => _entryType = v);
+                                    }
+                                  },
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+
+                      _sectionBox(
+                        label: 'AMOUNT & RECOVERY BREAKDOWN',
+                        icon: LucideIcons.calculator,
+                        children: [
+                          if (!isDisbursal) ...[
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: TextFormField(
+                                    controller: _principalCtrl,
+                                    keyboardType:
+                                        const TextInputType.numberWithOptions(
+                                            decimal: true),
+                                    onChanged: (_) {
+                                      _recalcTotalFromSplit();
+                                      setState(() {});
+                                    },
+                                    decoration: const InputDecoration(
+                                      labelText: 'Principal (₹)',
+                                      isDense: true,
+                                      filled: true,
+                                      fillColor: Colors.white,
+                                      border: OutlineInputBorder(),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: TextFormField(
+                                    controller: _interestCtrl,
+                                    keyboardType:
+                                        const TextInputType.numberWithOptions(
+                                            decimal: true),
+                                    onChanged: (_) {
+                                      _recalcTotalFromSplit();
+                                      setState(() {});
+                                    },
+                                    decoration: const InputDecoration(
+                                      labelText: 'Interest (₹)',
+                                      isDense: true,
+                                      filled: true,
+                                      fillColor: Colors.white,
+                                      border: OutlineInputBorder(),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: TextFormField(
+                                    controller: _chargesCtrl,
+                                    keyboardType:
+                                        const TextInputType.numberWithOptions(
+                                            decimal: true),
+                                    onChanged: (_) {
+                                      _recalcTotalFromSplit();
+                                      setState(() {});
+                                    },
+                                    decoration: const InputDecoration(
+                                      labelText: 'Charges (₹)',
+                                      isDense: true,
+                                      filled: true,
+                                      fillColor: Colors.white,
+                                      border: OutlineInputBorder(),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                          ],
+                          Row(
+                            children: [
+                              Expanded(
+                                flex: 2,
+                                child: TextFormField(
+                                  controller: _totalCtrl,
+                                  keyboardType:
+                                      const TextInputType.numberWithOptions(
+                                          decimal: true),
+                                  onChanged: (_) => setState(() {}),
+                                  decoration: const InputDecoration(
+                                    labelText: 'Total Amount (₹) *',
+                                    isDense: true,
+                                    filled: true,
+                                    fillColor: Colors.white,
+                                    border: OutlineInputBorder(),
+                                  ),
+                                  validator: (v) =>
+                                      (double.tryParse(v?.trim() ?? '') ?? 0) <=
+                                              0
+                                          ? 'Required'
+                                          : null,
+                                ),
+                              ),
+                              if (_entryType == 'EMI Payment') ...[
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: TextFormField(
+                                    controller: _emiNoCtrl,
+                                    keyboardType: TextInputType.number,
+                                    decoration: const InputDecoration(
+                                      labelText: 'EMI #',
+                                      isDense: true,
+                                      filled: true,
+                                      fillColor: Colors.white,
+                                      border: OutlineInputBorder(),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+
+                      _sectionBox(
+                        label: 'PAYMENT & REFERENCE',
+                        icon: LucideIcons.landmark,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: DropdownButtonFormField<String>(
+                                  initialValue: _paymentMode,
+                                  isExpanded: true,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Payment Mode',
+                                    isDense: true,
+                                    filled: true,
+                                    fillColor: Colors.white,
+                                    border: OutlineInputBorder(),
+                                  ),
+                                  items: PmLoanTypes.paymentModes
+                                      .map((m) => DropdownMenuItem(
+                                          value: m,
+                                          child: Text(m,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                  fontSize: 12.5))))
+                                      .toList(),
+                                  onChanged: (v) {
+                                    if (v != null) {
+                                      setState(() => _paymentMode = v);
+                                    }
+                                  },
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: TextFormField(
+                                  controller: _paidFromCtrl,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Paid From Bank',
+                                    isDense: true,
+                                    filled: true,
+                                    fillColor: Colors.white,
+                                    border: OutlineInputBorder(),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          TextFormField(
+                            controller: _refCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'UTR / Cheque / Ref No.',
+                              isDense: true,
+                              filled: true,
+                              fillColor: Colors.white,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          TextFormField(
+                            controller: _particularsCtrl,
+                            maxLines: 2,
+                            decoration: const InputDecoration(
+                              labelText: 'Particulars / Remarks',
+                              isDense: true,
+                              filled: true,
+                              fillColor: Colors.white,
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                          if (widget.editing == null) ...[
+                            const SizedBox(height: 4),
+                            CheckboxListTile(
+                              contentPadding: EdgeInsets.zero,
+                              dense: true,
+                              controlAffinity: ListTileControlAffinity.leading,
+                              value: _syncToDailyTx,
+                              title: Text(
+                                'Also record in Daily Transactions${(acc.firmName ?? '').trim().isNotEmpty ? ' (${acc.firmName})' : ''}',
+                                style: const TextStyle(fontSize: 12.5),
+                              ),
+                              onChanged: (v) =>
+                                  setState(() => _syncToDailyTx = v == true),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+              // Sticky Footer Bar
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    TextButton(
+                      onPressed:
+                          _saving ? null : () => Navigator.pop(context),
+                      child: const Text('Cancel'),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF1E1B4B),
+                      ),
+                      onPressed: _saving ? null : _save,
+                      icon: _saving
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2, color: Colors.white),
+                            )
+                          : const Icon(LucideIcons.check, size: 16),
+                      label: Text(_saving ? 'Saving...' : 'Save Entry'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.pop(context),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: _saving ? null : _save,
-          child: Text(_saving ? 'Saving...' : 'Save Entry'),
-        ),
-      ],
     );
   }
 }

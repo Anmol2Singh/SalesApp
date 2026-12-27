@@ -28,6 +28,7 @@ import '../../features/boq/screens/boq_list_screen.dart';
 import '../../features/admin/screens/manage_boq_items_screen.dart';
 import '../../features/factory_order/screens/factory_order_screen.dart';
 import '../../features/factory_order/screens/factory_queue_screen.dart';
+import '../../features/factory_order/screens/factory_checklists_screen.dart';
 import '../../features/purchase_order/screens/purchase_order_screen.dart';
 import '../../features/purchase_order/screens/purchase_queue_screen.dart';
 import '../../features/notifications/screens/notification_center_screen.dart';
@@ -137,6 +138,7 @@ class AppRoutes {
   static const String boqForm = '/pipelines/:id/boq';
   static const String factoryOrderForm = '/pipelines/:id/factory-order';
   static const String factoryQueue = '/factory/queue';
+  static const String factoryChecklists = '/factory/checklists';
   static const String purchaseOrderForm = '/pipelines/:id/purchase-order';
   static const String purchaseQueue = '/purchase/queue';
   static const String notifications = '/notifications';
@@ -536,6 +538,10 @@ final routerProvider = Provider<GoRouter>((ref) {
           GoRoute(
             path: AppRoutes.factoryQueue,
             builder: (context, state) => FactoryQueueScreen(),
+          ),
+          GoRoute(
+            path: AppRoutes.factoryChecklists,
+            builder: (context, state) => const FactoryChecklistsScreen(),
           ),
           GoRoute(
             path: AppRoutes.purchaseQueue,

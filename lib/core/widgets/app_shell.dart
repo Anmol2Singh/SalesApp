@@ -1055,7 +1055,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                     selectedBgColor: selectedBgColor,
                   ),
                 ],
-                if (isFactory && !hasAdminOrManager)
+                if (isFactory && !hasAdminOrManager) ...[
                   _buildNavItemTile(
                     route: AppRoutes.factoryQueue,
                     label: 'Factory Queue',
@@ -1065,6 +1065,16 @@ class _AppShellState extends ConsumerState<AppShell> {
                     unselectedTextColor: unselectedTextColor,
                     selectedBgColor: selectedBgColor,
                   ),
+                  _buildNavItemTile(
+                    route: AppRoutes.factoryChecklists,
+                    label: 'Checklists',
+                    icon: const Icon(Icons.checklist_outlined),
+                    selectedIcon: const Icon(Icons.checklist),
+                    selectedTextColor: selectedTextColor,
+                    unselectedTextColor: unselectedTextColor,
+                    selectedBgColor: selectedBgColor,
+                  ),
+                ],
                 if (isPurchase && !hasAdminOrManager)
                   _buildNavItemTile(
                     route: AppRoutes.purchaseQueue,

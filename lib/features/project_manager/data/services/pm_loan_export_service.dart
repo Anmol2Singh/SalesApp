@@ -546,7 +546,59 @@ class PmLoanExportService {
 
   // ──────────────────────────────────────────────────────────────
   // 4. PORTFOLIO SUMMARY OF ALL LOAN ACCOUNTS (EXCEL)
+  //    Matches exact register columns from user's Excel sheet:
+  //    Sr No | A/C Type | Loan Type | Start Date | Sanction Amount |
+  //    Sanction Date | Total Recovery | ACNO | CUST_NAME | Bank Name |
+  //    Firm | Submission at bank | Email ID | Statement status
   // ──────────────────────────────────────────────────────────────
+  static const List<String> portfolioExcelHeaders = [
+    'Sr No',
+    'A/C Type',
+    'Loan Type',
+    'Start Date',
+    'Sanction Amount',
+    'Sanction Date',
+    'Total Recovery',
+    'ACNO',
+    'CUST_NAME',
+    'Bank Name',
+    'Firm',
+    'Submission at bank',
+    'Email ID',
+    'Statement status',
+  ];
+
+  static final _excelDateFmt = DateFormat('dd-MMM-yy');
+
+  static List<List<String>> buildPortfolioPreviewRows(
+      List<PmLoanAccount> accounts) {
+    return [
+      for (int i = 0; i < accounts.length; i++)
+        [
+          '${i + 1}',
+          accounts[i].acType,
+          accounts[i].loanType,
+          accounts[i].emiStartDate != null
+              ? _excelDateFmt.format(accounts[i].emiStartDate!)
+              : '',
+          '₹ ${_money0.format(accounts[i].sanctionedAmount)}',
+          accounts[i].sanctionDate != null
+              ? _excelDateFmt.format(accounts[i].sanctionDate!)
+              : (accounts[i].disbursalDate != null
+                  ? _excelDateFmt.format(accounts[i].disbursalDate!)
+                  : ''),
+          '₹ ${_money0.format(accounts[i].totalRecovery > 0 ? accounts[i].totalRecovery : accounts[i].totalDebited)}',
+          accounts[i].loanAccountNumber ?? '',
+          accounts[i].accountName,
+          accounts[i].lenderName,
+          accounts[i].firmName ?? '',
+          accounts[i].submissionAtBank ?? '',
+          accounts[i].emailId ?? '',
+          accounts[i].statementStatus ?? '',
+        ],
+    ];
+  }
+
   static Uint8List generatePortfolioSummaryExcel({
     required List<PmLoanAccount> accounts,
     required String companyName,
@@ -557,111 +609,537 @@ class PmLoanExportService {
     wb.setDefaultSheet(sheetName);
     if (wb.sheets.containsKey('Sheet1')) wb.delete('Sheet1');
 
+    final thinBorder = xl.Border(
+      borderStyle: xl.BorderStyle.Thin,
+      borderColorHex: xl.ExcelColor.fromHexString('#CBD5E1'),
+    );
+    final headerBorder = xl.Border(
+      borderStyle: xl.BorderStyle.Thin,
+      borderColorHex: xl.ExcelColor.fromHexString('#0F172A'),
+    );
+    final totalBorder = xl.Border(
+      borderStyle: xl.BorderStyle.Medium,
+      borderColorHex: xl.ExcelColor.fromHexString('#1E293B'),
+    );
+    final currencyFmt = xl.CustomNumericNumFormat(formatCode: '₹#,##0');
+
+    final titleStyle = xl.CellStyle(
+      bold: true,
+      fontSize: 13,
+      fontColorHex: xl.ExcelColor.white,
+      backgroundColorHex: xl.ExcelColor.fromHexString('#1E1B4B'),
+      verticalAlign: xl.VerticalAlign.Center,
+    );
+    final metaStyle = xl.CellStyle(
+      italic: true,
+      fontSize: 10,
+      fontColorHex: xl.ExcelColor.fromHexString('#E0E7FF'),
+      backgroundColorHex: xl.ExcelColor.fromHexString('#312E81'),
+    );
     final headerStyle = xl.CellStyle(
       bold: true,
-      backgroundColorHex: xl.ExcelColor.fromHexString('#1E293B'),
-      fontColorHex: xl.ExcelColor.fromHexString('#FFFFFF'),
+      fontSize: 10,
+      fontColorHex: xl.ExcelColor.white,
+      backgroundColorHex: xl.ExcelColor.fromHexString('#193853'),
+      horizontalAlign: xl.HorizontalAlign.Center,
+      verticalAlign: xl.VerticalAlign.Center,
+      topBorder: headerBorder,
+      bottomBorder: headerBorder,
+      leftBorder: headerBorder,
+      rightBorder: headerBorder,
+    );
+    final evenStyle = xl.CellStyle(
+      fontSize: 10,
+      backgroundColorHex: xl.ExcelColor.white,
+      verticalAlign: xl.VerticalAlign.Center,
+      topBorder: thinBorder,
+      bottomBorder: thinBorder,
+      leftBorder: thinBorder,
+      rightBorder: thinBorder,
+    );
+    final oddStyle = xl.CellStyle(
+      fontSize: 10,
+      backgroundColorHex: xl.ExcelColor.fromHexString('#F1F5F9'),
+      verticalAlign: xl.VerticalAlign.Center,
+      topBorder: thinBorder,
+      bottomBorder: thinBorder,
+      leftBorder: thinBorder,
+      rightBorder: thinBorder,
+    );
+    final evenCurrStyle = xl.CellStyle(
+      fontSize: 10,
+      backgroundColorHex: xl.ExcelColor.white,
+      horizontalAlign: xl.HorizontalAlign.Right,
+      verticalAlign: xl.VerticalAlign.Center,
+      numberFormat: currencyFmt,
+      topBorder: thinBorder,
+      bottomBorder: thinBorder,
+      leftBorder: thinBorder,
+      rightBorder: thinBorder,
+    );
+    final oddCurrStyle = xl.CellStyle(
+      fontSize: 10,
+      backgroundColorHex: xl.ExcelColor.fromHexString('#F1F5F9'),
+      horizontalAlign: xl.HorizontalAlign.Right,
+      verticalAlign: xl.VerticalAlign.Center,
+      numberFormat: currencyFmt,
+      topBorder: thinBorder,
+      bottomBorder: thinBorder,
+      leftBorder: thinBorder,
+      rightBorder: thinBorder,
     );
     final totalStyle = xl.CellStyle(
       bold: true,
+      fontSize: 10,
       backgroundColorHex: xl.ExcelColor.fromHexString('#E2E8F0'),
+      verticalAlign: xl.VerticalAlign.Center,
+      topBorder: totalBorder,
+      bottomBorder: totalBorder,
+      leftBorder: thinBorder,
+      rightBorder: thinBorder,
+    );
+    final totalCurrStyle = xl.CellStyle(
+      bold: true,
+      fontSize: 10,
+      backgroundColorHex: xl.ExcelColor.fromHexString('#E2E8F0'),
+      horizontalAlign: xl.HorizontalAlign.Right,
+      verticalAlign: xl.VerticalAlign.Center,
+      numberFormat: currencyFmt,
+      topBorder: totalBorder,
+      bottomBorder: totalBorder,
+      leftBorder: thinBorder,
+      rightBorder: thinBorder,
     );
 
-    sheet.appendRow([xl.TextCellValue('$companyName — Loan Accounts Summary')]);
-    sheet.appendRow([
-      xl.TextCellValue('Generated On'),
-      xl.TextCellValue(_dateTimeFmt.format(DateTime.now())),
-    ]);
+    final colCount = portfolioExcelHeaders.length;
+    final lastCol = colCount - 1;
+
+    // Row 0: Title Banner
+    sheet.appendRow(List.generate(
+      colCount,
+      (i) => xl.TextCellValue(
+          i == 0 ? '$companyName - LOAN ACCOUNTS REGISTER' : ''),
+    ));
+    sheet.merge(
+      xl.CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: 0),
+      xl.CellIndex.indexByColumnRow(columnIndex: lastCol, rowIndex: 0),
+    );
+    for (int c = 0; c < colCount; c++) {
+      sheet
+          .cell(xl.CellIndex.indexByColumnRow(columnIndex: c, rowIndex: 0))
+          .cellStyle = titleStyle;
+    }
+
+    // Row 1: Meta row
+    sheet.appendRow(List.generate(
+      colCount,
+      (i) => xl.TextCellValue(i == 0
+          ? 'Generated On: ${_dateTimeFmt.format(DateTime.now())}   |   Total Accounts: ${accounts.length}'
+          : ''),
+    ));
+    sheet.merge(
+      xl.CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: 1),
+      xl.CellIndex.indexByColumnRow(columnIndex: lastCol, rowIndex: 1),
+    );
+    for (int c = 0; c < colCount; c++) {
+      sheet
+          .cell(xl.CellIndex.indexByColumnRow(columnIndex: c, rowIndex: 1))
+          .cellStyle = metaStyle;
+    }
+
+    // Row 2: Spacer
     sheet.appendRow([xl.TextCellValue('')]);
 
+    // Row 3: Table Headers
+    final maxLens = portfolioExcelHeaders.map((h) => h.length).toList();
     final headerRowIndex = sheet.maxRows;
-    sheet.appendRow([
-      xl.TextCellValue('Sr'),
-      xl.TextCellValue('Account Name'),
-      xl.TextCellValue('Lender'),
-      xl.TextCellValue('Branch'),
-      xl.TextCellValue('LAN'),
-      xl.TextCellValue('Loan Type'),
-      xl.TextCellValue('Interest %'),
-      xl.TextCellValue('Rate Type'),
-      xl.TextCellValue('Tenure (Mo)'),
-      xl.TextCellValue('EMI Amount'),
-      xl.TextCellValue('Due Day'),
-      xl.TextCellValue('Sanctioned'),
-      xl.TextCellValue('Disbursed'),
-      xl.TextCellValue('Principal Paid'),
-      xl.TextCellValue('Interest Paid'),
-      xl.TextCellValue('Other Charges'),
-      xl.TextCellValue('Outstanding'),
-      xl.TextCellValue('Status'),
-    ]);
-    for (int c = 0; c < 18; c++) {
+    sheet.appendRow(
+        portfolioExcelHeaders.map((h) => xl.TextCellValue(h)).toList());
+    for (int c = 0; c < colCount; c++) {
       sheet
           .cell(xl.CellIndex.indexByColumnRow(
               columnIndex: c, rowIndex: headerRowIndex))
           .cellStyle = headerStyle;
     }
 
-    double totSanc = 0, totDisb = 0, totPrin = 0, totInt = 0, totChg = 0, totOut = 0;
+    final dataStartRow1Based = headerRowIndex + 2;
     for (int i = 0; i < accounts.length; i++) {
       final a = accounts[i];
-      totSanc += a.sanctionedAmount;
-      totDisb += a.totalDisbursed;
-      totPrin += a.totalPrincipalPaid;
-      totInt += a.totalInterestPaid;
-      totChg += a.totalOtherCharges;
-      totOut += a.outstandingBalance;
+      final rec = a.totalRecovery > 0 ? a.totalRecovery : a.totalDebited;
+      final rowIndex = sheet.maxRows;
+      final startStr =
+          a.emiStartDate != null ? _excelDateFmt.format(a.emiStartDate!) : '';
+      final sancDateStr = a.sanctionDate != null
+          ? _excelDateFmt.format(a.sanctionDate!)
+          : (a.disbursalDate != null
+              ? _excelDateFmt.format(a.disbursalDate!)
+              : '');
+
+      final displayLens = [
+        '${i + 1}',
+        a.acType,
+        a.loanType,
+        startStr,
+        '₹ ${_money0.format(a.sanctionedAmount)}',
+        sancDateStr,
+        '₹ ${_money0.format(rec)}',
+        a.loanAccountNumber ?? '',
+        a.accountName,
+        a.lenderName,
+        a.firmName ?? '',
+        a.submissionAtBank ?? '',
+        a.emailId ?? '',
+        a.statementStatus ?? '',
+      ];
+      for (int c = 0; c < colCount; c++) {
+        if (displayLens[c].length > maxLens[c]) {
+          maxLens[c] = displayLens[c].length;
+        }
+      }
+
       sheet.appendRow([
         xl.IntCellValue(i + 1),
+        xl.TextCellValue(a.acType),
+        xl.TextCellValue(a.loanType),
+        xl.TextCellValue(startStr),
+        xl.DoubleCellValue(a.sanctionedAmount),
+        xl.TextCellValue(sancDateStr),
+        xl.DoubleCellValue(rec),
+        xl.TextCellValue(a.loanAccountNumber ?? ''),
         xl.TextCellValue(a.accountName),
         xl.TextCellValue(a.lenderName),
-        xl.TextCellValue(a.branch ?? ''),
-        xl.TextCellValue(a.loanAccountNumber ?? ''),
-        xl.TextCellValue(a.loanType),
-        xl.DoubleCellValue(a.interestRate),
-        xl.TextCellValue(a.rateType),
-        xl.IntCellValue(a.tenureMonths),
-        xl.DoubleCellValue(a.emiAmount),
-        xl.TextCellValue(a.dueDay?.toString() ?? ''),
-        xl.DoubleCellValue(a.sanctionedAmount),
-        xl.DoubleCellValue(a.totalDisbursed),
-        xl.DoubleCellValue(a.totalPrincipalPaid),
-        xl.DoubleCellValue(a.totalInterestPaid),
-        xl.DoubleCellValue(a.totalOtherCharges),
-        xl.DoubleCellValue(a.outstandingBalance),
-        xl.TextCellValue(a.status),
+        xl.TextCellValue(a.firmName ?? ''),
+        xl.TextCellValue(a.submissionAtBank ?? ''),
+        xl.TextCellValue(a.emailId ?? ''),
+        xl.TextCellValue(a.statementStatus ?? ''),
       ]);
+
+      for (int c = 0; c < colCount; c++) {
+        final isCurr = c == 4 || c == 6;
+        sheet
+            .cell(xl.CellIndex.indexByColumnRow(
+                columnIndex: c, rowIndex: rowIndex))
+            .cellStyle = isCurr
+                ? (i.isEven ? evenCurrStyle : oddCurrStyle)
+                : (i.isEven ? evenStyle : oddStyle);
+      }
     }
 
+    // Total Row with live SUM formulas
+    final dataEndRow1Based = dataStartRow1Based + accounts.length - 1;
     final totalRowIndex = sheet.maxRows;
     sheet.appendRow([
       xl.TextCellValue(''),
-      xl.TextCellValue('TOTALS'),
+      xl.TextCellValue('TOTAL'),
+      xl.TextCellValue('${accounts.length} A/c'),
+      xl.TextCellValue(''),
+      accounts.isNotEmpty
+          ? xl.FormulaCellValue('SUM(E$dataStartRow1Based:E$dataEndRow1Based)')
+          : xl.DoubleCellValue(0),
+      xl.TextCellValue(''),
+      accounts.isNotEmpty
+          ? xl.FormulaCellValue('SUM(G$dataStartRow1Based:G$dataEndRow1Based)')
+          : xl.DoubleCellValue(0),
       xl.TextCellValue(''),
       xl.TextCellValue(''),
       xl.TextCellValue(''),
       xl.TextCellValue(''),
       xl.TextCellValue(''),
       xl.TextCellValue(''),
-      xl.TextCellValue(''),
-      xl.TextCellValue(''),
-      xl.TextCellValue(''),
-      xl.DoubleCellValue(totSanc),
-      xl.DoubleCellValue(totDisb),
-      xl.DoubleCellValue(totPrin),
-      xl.DoubleCellValue(totInt),
-      xl.DoubleCellValue(totChg),
-      xl.DoubleCellValue(totOut),
       xl.TextCellValue(''),
     ]);
-    for (int c = 0; c < 18; c++) {
+    for (int c = 0; c < colCount; c++) {
+      final isCurr = c == 4 || c == 6;
       sheet
           .cell(xl.CellIndex.indexByColumnRow(
               columnIndex: c, rowIndex: totalRowIndex))
-          .cellStyle = totalStyle;
+          .cellStyle = isCurr ? totalCurrStyle : totalStyle;
+    }
+
+    for (int c = 0; c < colCount; c++) {
+      sheet.setColumnWidth(c, (maxLens[c] + 5).clamp(9, 44).toDouble());
     }
 
     return Uint8List.fromList(wb.encode() ?? const []);
+  }
+
+  // ──────────────────────────────────────────────────────────────
+  // 5. LOAN ACCOUNTS IMPORT TEMPLATE (EXCEL)
+  // ──────────────────────────────────────────────────────────────
+  static Uint8List generateImportTemplateExcel({
+    required String companyName,
+  }) {
+    final wb = xl.Excel.createExcel();
+    const sheetName = 'Loan Import Template';
+    final sheet = wb[sheetName];
+    wb.setDefaultSheet(sheetName);
+    if (wb.sheets.containsKey('Sheet1')) wb.delete('Sheet1');
+
+    final noteStyle = xl.CellStyle(
+      italic: true,
+      fontSize: 10,
+      fontColorHex: xl.ExcelColor.fromHexString('#475569'),
+      backgroundColorHex: xl.ExcelColor.fromHexString('#FEF9C3'),
+    );
+    final headerStyle = xl.CellStyle(
+      bold: true,
+      fontSize: 10,
+      fontColorHex: xl.ExcelColor.white,
+      backgroundColorHex: xl.ExcelColor.fromHexString('#193853'),
+      horizontalAlign: xl.HorizontalAlign.Center,
+    );
+    final currencyFmt = xl.CustomNumericNumFormat(formatCode: '₹#,##0');
+    final currStyle = xl.CellStyle(
+      fontSize: 10,
+      numberFormat: currencyFmt,
+    );
+
+    final cols = portfolioExcelHeaders.sublist(1); // Exclude auto Sr No
+    sheet.appendRow(List.generate(
+      cols.length,
+      (i) => xl.TextCellValue(i == 0
+          ? '$companyName - Loan Import Template: Existing accounts are matched & updated by ACNO. Dates: dd-MMM-yy (e.g. 21-Jul-22).'
+          : ''),
+    ));
+    sheet.merge(
+      xl.CellIndex.indexByColumnRow(columnIndex: 0, rowIndex: 0),
+      xl.CellIndex.indexByColumnRow(columnIndex: cols.length - 1, rowIndex: 0),
+    );
+    for (int c = 0; c < cols.length; c++) {
+      sheet
+          .cell(xl.CellIndex.indexByColumnRow(columnIndex: c, rowIndex: 0))
+          .cellStyle = noteStyle;
+    }
+
+    sheet.appendRow(cols.map((h) => xl.TextCellValue(h)).toList());
+    for (int c = 0; c < cols.length; c++) {
+      sheet
+          .cell(xl.CellIndex.indexByColumnRow(columnIndex: c, rowIndex: 1))
+          .cellStyle = headerStyle;
+    }
+
+    // Two sample rows matching the user's register
+    sheet.appendRow([
+      xl.TextCellValue('Loan'),
+      xl.TextCellValue('Auto Loan'),
+      xl.TextCellValue(''),
+      xl.DoubleCellValue(1400000),
+      xl.TextCellValue('08-Feb-22'),
+      xl.DoubleCellValue(67000),
+      xl.TextCellValue('60408849557'),
+      xl.TextCellValue('PERFECT ENGINEERING'),
+      xl.TextCellValue('BOM'),
+      xl.TextCellValue('Solar'),
+      xl.TextCellValue(''),
+      xl.TextCellValue('perfectsolarindia@gmail.com'),
+      xl.TextCellValue(''),
+    ]);
+    sheet
+        .cell(xl.CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: 2))
+        .cellStyle = currStyle;
+    sheet
+        .cell(xl.CellIndex.indexByColumnRow(columnIndex: 5, rowIndex: 2))
+        .cellStyle = currStyle;
+
+    sheet.appendRow([
+      xl.TextCellValue('Loan CC'),
+      xl.TextCellValue('CC'),
+      xl.TextCellValue('29-May-18'),
+      xl.DoubleCellValue(13000000),
+      xl.TextCellValue('05-Jun-26'),
+      xl.DoubleCellValue(8500),
+      xl.TextCellValue('60307957012'),
+      xl.TextCellValue('INSIYA TRADING CORPORATION'),
+      xl.TextCellValue('BOM'),
+      xl.TextCellValue('Trading'),
+      xl.TextCellValue(''),
+      xl.TextCellValue('insiyaindia@gmail.com'),
+      xl.TextCellValue(''),
+    ]);
+    sheet
+        .cell(xl.CellIndex.indexByColumnRow(columnIndex: 3, rowIndex: 3))
+        .cellStyle = currStyle;
+    sheet
+        .cell(xl.CellIndex.indexByColumnRow(columnIndex: 5, rowIndex: 3))
+        .cellStyle = currStyle;
+
+    for (int c = 0; c < cols.length; c++) {
+      sheet.setColumnWidth(c, (cols[c].length + 10).clamp(12, 34).toDouble());
+    }
+
+    return Uint8List.fromList(wb.encode() ?? const []);
+  }
+
+  // ──────────────────────────────────────────────────────────────
+  // 6. PARSE IMPORTED LOAN ACCOUNTS EXCEL
+  // ──────────────────────────────────────────────────────────────
+  static DateTime? _parseExcelDate(dynamic raw) {
+    if (raw == null) return null;
+    if (raw is xl.DateCellValue) return raw.asDateTimeLocal();
+    final s = raw.toString().trim();
+    if (s.isEmpty) return null;
+    final iso = DateTime.tryParse(s);
+    if (iso != null) return iso;
+    for (final pattern in const [
+      'dd-MMM-yy',
+      'd-MMM-yy',
+      'dd-MMM-yyyy',
+      'd-MMM-yyyy',
+      'dd-MM-yyyy',
+      'dd/MM/yyyy',
+      'yyyy-MM-dd',
+      'dd/MM/yy',
+    ]) {
+      try {
+        return DateFormat(pattern).parseStrict(s);
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  static double _parseMoney(dynamic raw) {
+    if (raw == null) return 0;
+    if (raw is xl.DoubleCellValue) return raw.value;
+    if (raw is xl.IntCellValue) return raw.value.toDouble();
+    final cleaned = raw
+        .toString()
+        .replaceAll('₹', '')
+        .replaceAll('Rs.', '')
+        .replaceAll('Rs', '')
+        .replaceAll(',', '')
+        .trim();
+    return double.tryParse(cleaned) ?? 0;
+  }
+
+  static List<Map<String, dynamic>> parseImportExcel({
+    required Uint8List bytes,
+    required String companyId,
+  }) {
+    final wb = xl.Excel.decodeBytes(bytes);
+    if (wb.tables.isEmpty) {
+      throw StateError('The selected Excel file has no sheets.');
+    }
+    final table = wb.tables[wb.tables.keys.first]!;
+    final rows = table.rows;
+    if (rows.isEmpty) return const [];
+
+    // Locate header row dynamically (first 10 rows)
+    int headerRowIdx = -1;
+    final colMap = <String, int>{};
+    for (int r = 0; r < rows.length && r < 10; r++) {
+      final headers = rows[r]
+          .map((c) => (c?.value?.toString() ?? '')
+              .trim()
+              .toLowerCase()
+              .replaceAll(RegExp(r'\s+'), ' '))
+          .toList();
+      final hasAcno = headers.any((h) => h.contains('acno') || h.contains('account no'));
+      final hasCust = headers.any((h) => h.contains('cust') || h.contains('account name'));
+      if (hasAcno || hasCust) {
+        headerRowIdx = r;
+        for (int c = 0; c < headers.length; c++) {
+          final h = headers[c];
+          if (h.contains('a/c type') || h == 'ac type') {
+            colMap['ac_type'] = c;
+          } else if (h.contains('loan type')) {
+            colMap['loan_type'] = c;
+          } else if (h.contains('start date')) {
+            colMap['start_date'] = c;
+          } else if (h.contains('sanction amount') || h.contains('sanctioned')) {
+            colMap['sanctioned_amount'] = c;
+          } else if (h.contains('sanction date')) {
+            colMap['sanction_date'] = c;
+          } else if (h.contains('recovery')) {
+            colMap['total_recovery'] = c;
+          } else if (h.contains('acno') || h.contains('account no') || h == 'lan') {
+            colMap['acno'] = c;
+          } else if (h.contains('cust') || h.contains('account name')) {
+            colMap['cust_name'] = c;
+          } else if (h.contains('bank name') || h == 'lender') {
+            colMap['bank_name'] = c;
+          } else if (h == 'firm') {
+            colMap['firm_name'] = c;
+          } else if (h.contains('submission')) {
+            colMap['submission_at_bank'] = c;
+          } else if (h.contains('email')) {
+            colMap['email_id'] = c;
+          } else if (h.contains('statement')) {
+            colMap['statement_status'] = c;
+          }
+        }
+        break;
+      }
+    }
+
+    if (headerRowIdx == -1) {
+      throw StateError(
+          'Could not find header row (expected ACNO, CUST_NAME, Sanction Amount, etc.).');
+    }
+
+    String cellStr(List<xl.Data?> row, String key) {
+      final idx = colMap[key];
+      if (idx == null || idx >= row.length) return '';
+      return (row[idx]?.value?.toString() ?? '').trim();
+    }
+
+    xl.CellValue? cellVal(List<xl.Data?> row, String key) {
+      final idx = colMap[key];
+      if (idx == null || idx >= row.length) return null;
+      return row[idx]?.value;
+    }
+
+    final parsed = <Map<String, dynamic>>[];
+    final seenAcno = <String>{};
+
+    for (int r = headerRowIdx + 1; r < rows.length; r++) {
+      final row = rows[r];
+      final custName = cellStr(row, 'cust_name');
+      final acno = cellStr(row, 'acno');
+      if (custName.isEmpty && acno.isEmpty) continue;
+      if (custName.toUpperCase() == 'TOTAL' ||
+          cellStr(row, 'ac_type').toUpperCase() == 'TOTAL') {
+        continue;
+      }
+      if (acno.isNotEmpty) {
+        final key = acno.toLowerCase();
+        if (seenAcno.contains(key)) continue;
+        seenAcno.add(key);
+      }
+
+      final startDate = _parseExcelDate(cellVal(row, 'start_date'));
+      final sancDate = _parseExcelDate(cellVal(row, 'sanction_date'));
+      final sancAmt = _parseMoney(cellVal(row, 'sanctioned_amount'));
+      final recovery = _parseMoney(cellVal(row, 'total_recovery'));
+      final acType = cellStr(row, 'ac_type');
+      final loanType = cellStr(row, 'loan_type');
+      final bank = cellStr(row, 'bank_name');
+      final firm = cellStr(row, 'firm_name');
+      final sub = cellStr(row, 'submission_at_bank');
+      final email = cellStr(row, 'email_id');
+      final stmt = cellStr(row, 'statement_status');
+
+      parsed.add({
+        'company_id': companyId,
+        'ac_type': acType.isNotEmpty ? acType : 'Loan',
+        'loan_type': loanType.isNotEmpty ? loanType : 'Term Loan',
+        'account_name': custName.isNotEmpty ? custName : 'Loan Account',
+        'lender_name': bank.isNotEmpty ? bank : 'Bank',
+        'loan_account_number': acno.isNotEmpty ? acno : null,
+        'sanctioned_amount': sancAmt,
+        'disbursed_amount': sancAmt,
+        'total_recovery': recovery,
+        'emi_start_date': startDate?.toIso8601String().split('T').first,
+        'sanction_date': sancDate?.toIso8601String().split('T').first,
+        'disbursal_date': sancDate?.toIso8601String().split('T').first,
+        'firm_name': firm.isNotEmpty ? firm : null,
+        'submission_at_bank': sub.isNotEmpty ? sub : null,
+        'email_id': email.isNotEmpty ? email : null,
+        'statement_status': stmt.isNotEmpty ? stmt : null,
+        'status': 'Active',
+      });
+    }
+
+    return parsed;
   }
 
   static pw.Widget _kv(String label, String value) {

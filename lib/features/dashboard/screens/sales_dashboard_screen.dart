@@ -472,13 +472,20 @@ class SalesDashboardScreen extends ConsumerWidget {
                           color: const Color(0xFFEC4899),
                           onTap: () => context.push(AppRoutes.manageBoqItems),
                         ),
-                      if (roles.contains(UserRole.factory))
+                      if (roles.contains(UserRole.factory)) ...[
                         _QuickActionBtn(
                           icon: Icons.precision_manufacturing_outlined,
                           label: 'Factory Queue',
                           color: const Color(0xFFEA580C),
                           onTap: () => context.push(AppRoutes.factoryQueue),
                         ),
+                        _QuickActionBtn(
+                          icon: Icons.checklist_outlined,
+                          label: 'Checklists',
+                          color: const Color(0xFF2563EB),
+                          onTap: () => context.push(AppRoutes.factoryChecklists),
+                        ),
+                      ],
                       if (roles.contains(UserRole.purchase))
                         _QuickActionBtn(
                           icon: Icons.shopping_cart_outlined,

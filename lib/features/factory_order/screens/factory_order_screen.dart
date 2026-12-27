@@ -142,6 +142,7 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
   bool _isEditingStore = false;
   bool _autoFilledFromWarehouse = false;
   int _warehouseMatchedCount = 0;
+  Map<String, double> _alreadyDeductedMap = {};
 
   // Custom Fields state
   String _customSectionTitle = 'Additional Details';
@@ -224,22 +225,30 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
       );
 
       // Auto-populate availability from active Store/Warehouse inventory
-      // so the step is held for observation & approval.
-      if (_existingOrder?.storeBalanceConfirmed != true &&
-          _storeItems.isNotEmpty) {
-        try {
-          final stockMap = await ref
-              .read(warehouseRepositoryProvider)
-              .getActiveStoreStockMap();
+      // PLUS any quantities already deducted for this deal (so adding a new BOQ
+      // never forgets previously reserved/deducted stock).
+      try {
+        final repo = ref.read(warehouseRepositoryProvider);
+        final results = await Future.wait([
+          repo.getActiveStoreStockMap(),
+          repo.getDeductedStockForDeal(widget.pipelineId),
+        ]);
+        final stockMap = results[0];
+        _alreadyDeductedMap = results[1];
+
+        if (_existingOrder?.storeBalanceConfirmed != true &&
+            _storeItems.isNotEmpty) {
           int matched = 0;
           for (int i = 0; i < _storeItems.length; i++) {
             final item = _storeItems[i];
-            final availInStore =
-                stockMap[item.itemName.trim().toLowerCase()] ?? 0;
-            if (availInStore > 0) {
-              final take = availInStore > item.requiredQty
+            final key = item.itemName.trim().toLowerCase();
+            final alreadyTaken = _alreadyDeductedMap[key] ?? 0;
+            final availInStore = stockMap[key] ?? 0;
+            final totalAvailable = alreadyTaken + availInStore;
+            if (totalAvailable > 0) {
+              final take = totalAvailable > item.requiredQty
                   ? item.requiredQty
-                  : availInStore;
+                  : totalAvailable;
               _storeItems[i] = item.copyWith(
                 isAvailable: true,
                 availQty: take,
@@ -250,9 +259,9 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
           }
           _warehouseMatchedCount = matched;
           _autoFilledFromWarehouse = matched > 0;
-        } catch (_) {
-          // Gracefully continue if warehouse tables are not yet migrated
         }
+      } catch (_) {
+        // Gracefully continue if warehouse tables are not yet migrated
       }
 
       // Load custom field template and values
@@ -2418,8 +2427,28 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
       );
     }
 
+    // Track Sales Order quantities already taken in Factory Order so they are
+    // EXCLUDED from Store Items & Purchase Order demand.
+    final factoryQtyRemaining = <String, double>{};
+    for (final foItem in _items) {
+      final key = foItem.itemName.trim().toLowerCase();
+      if (key.isEmpty || foItem.qty <= 0) continue;
+      factoryQtyRemaining[key] = (factoryQtyRemaining[key] ?? 0) + foItem.qty;
+    }
+
     for (final item in _pipeline?.salesOrder?.lineItems ?? const []) {
-      addDemand(item.description, item.uom, item.qty);
+      final key = item.description.trim().toLowerCase();
+      final inFactory = factoryQtyRemaining[key] ?? 0;
+      if (inFactory > 0) {
+        final deducted = inFactory > item.qty ? item.qty : inFactory;
+        factoryQtyRemaining[key] = inFactory - deducted;
+        final uncovered = item.qty - deducted;
+        if (uncovered > 0.0001) {
+          addDemand(item.description, item.uom, uncovered);
+        }
+      } else {
+        addDemand(item.description, item.uom, item.qty);
+      }
     }
     for (final row in boqRows) {
       final rawItems = row['items'] as List<dynamic>? ?? const [];
@@ -2686,6 +2715,28 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
                     ),
                   ],
                 ),
+                if ((_alreadyDeductedMap[item.itemName.trim().toLowerCase()] ?? 0) > 0) ...[
+                  const SizedBox(height: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFECFDF5),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                          color: const Color(0xFF10B981).withValues(alpha: 0.35)),
+                    ),
+                    child: Text(
+                      'Already deducted from store for this deal: ${_fmtQty(_alreadyDeductedMap[item.itemName.trim().toLowerCase()]!)} ${item.unit}',
+                      style: const TextStyle(
+                        fontFamily: 'Inter',
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF047857),
+                      ),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 10),
                 Row(
                   children: [
@@ -2860,19 +2911,26 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
                 ? null
                 : () async {
                     try {
-                      final stockMap = await ref
-                          .read(warehouseRepositoryProvider)
-                          .getActiveStoreStockMap();
+                      final repo = ref.read(warehouseRepositoryProvider);
+                      final results = await Future.wait([
+                        repo.getActiveStoreStockMap(),
+                        repo.getDeductedStockForDeal(widget.pipelineId),
+                      ]);
+                      final stockMap = results[0];
+                      final deductedMap = results[1];
                       int matched = 0;
                       setState(() {
+                        _alreadyDeductedMap = deductedMap;
                         for (int i = 0; i < _storeItems.length; i++) {
                           final item = _storeItems[i];
-                          final availInStore =
-                              stockMap[item.itemName.trim().toLowerCase()] ?? 0;
-                          if (availInStore > 0) {
-                            final take = availInStore > item.requiredQty
+                          final key = item.itemName.trim().toLowerCase();
+                          final alreadyTaken = deductedMap[key] ?? 0;
+                          final availInStore = stockMap[key] ?? 0;
+                          final totalAvailable = alreadyTaken + availInStore;
+                          if (totalAvailable > 0) {
+                            final take = totalAvailable > item.requiredQty
                                 ? item.requiredQty
-                                : availInStore;
+                                : totalAvailable;
                             _storeItems[i] = item.copyWith(
                               isAvailable: true,
                               availQty: take,
@@ -2896,7 +2954,7 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
                             behavior: SnackBarBehavior.floating,
                             content: Text(
                               matched > 0
-                                  ? 'Synced $matched item(s) from Store / Warehouse.'
+                                  ? 'Synced $matched item(s) (includes already-deducted stock for this deal).'
                                   : 'No matching stock found in active Store / Warehouse.',
                             ),
                           ),
@@ -3010,13 +3068,16 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
         Map<String, dynamic>.from(saved as Map),
       );
 
-      // Automatically deduct approved quantities from active Store/Warehouse(s)
-      // and log each deduction in the item's UPI-style timeline.
+      // Delta-based deduction: only deducts extra qty beyond what was already
+      // deducted for this deal/pipeline, and logs each deduction in the timeline.
       try {
         await supabase.rpc('deduct_warehouse_stock_for_deal', params: {
           'p_pipeline_id': widget.pipelineId,
           'p_store_items': storeJson,
         });
+        _alreadyDeductedMap = await ref
+            .read(warehouseRepositoryProvider)
+            .getDeductedStockForDeal(widget.pipelineId);
         ref.invalidate(warehousesProvider);
       } catch (_) {
         // Gracefully skip if warehouse migration has not yet been applied

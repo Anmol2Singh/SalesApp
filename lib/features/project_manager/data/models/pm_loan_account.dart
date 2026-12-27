@@ -1,7 +1,24 @@
 // lib/features/project_manager/data/models/pm_loan_account.dart
 
 class PmLoanTypes {
+  static const List<String> acTypes = [
+    'Loan',
+    'Loan CC',
+    'OD',
+  ];
+
+  static const List<String> firms = [
+    'Solar',
+    'Trading',
+  ];
+
   static const List<String> all = [
+    'Auto Loan',
+    'Business Loan',
+    'Home Loan',
+    'LAP',
+    'TL',
+    'CC',
     'Term Loan',
     'Working Capital (WCDL)',
     'Cash Credit (CC)',
@@ -121,7 +138,14 @@ class PmLoanAccount {
   final String? branch;
   final String? loanAccountNumber;
   final String loanType;
+  final String acType;
   final double sanctionedAmount;
+  final DateTime? sanctionDate;
+  final double totalRecovery;
+  final String? firmName;
+  final String? submissionAtBank;
+  final String? emailId;
+  final String? statementStatus;
   final double disbursedAmount;
   final double interestRate;
   final String rateType;
@@ -145,7 +169,14 @@ class PmLoanAccount {
     this.branch,
     this.loanAccountNumber,
     this.loanType = 'Term Loan',
+    this.acType = 'Loan',
     this.sanctionedAmount = 0,
+    this.sanctionDate,
+    this.totalRecovery = 0,
+    this.firmName,
+    this.submissionAtBank,
+    this.emailId,
+    this.statementStatus,
     this.disbursedAmount = 0,
     this.interestRate = 0,
     this.rateType = 'Fixed',
@@ -224,7 +255,18 @@ class PmLoanAccount {
       branch: json['branch']?.toString(),
       loanAccountNumber: json['loan_account_number']?.toString(),
       loanType: json['loan_type']?.toString() ?? 'Term Loan',
+      acType: (json['ac_type']?.toString() ?? '').trim().isNotEmpty
+          ? json['ac_type'].toString().trim()
+          : 'Loan',
       sanctionedAmount: (json['sanctioned_amount'] as num?)?.toDouble() ?? 0.0,
+      sanctionDate: json['sanction_date'] != null
+          ? DateTime.tryParse(json['sanction_date'].toString())
+          : null,
+      totalRecovery: (json['total_recovery'] as num?)?.toDouble() ?? 0.0,
+      firmName: json['firm_name']?.toString(),
+      submissionAtBank: json['submission_at_bank']?.toString(),
+      emailId: json['email_id']?.toString(),
+      statementStatus: json['statement_status']?.toString(),
       disbursedAmount: (json['disbursed_amount'] as num?)?.toDouble() ?? 0.0,
       interestRate: (json['interest_rate'] as num?)?.toDouble() ?? 0.0,
       rateType: json['rate_type']?.toString() ?? 'Fixed',
@@ -259,7 +301,14 @@ class PmLoanAccount {
         'branch': branch,
         'loan_account_number': loanAccountNumber,
         'loan_type': loanType,
+        'ac_type': acType,
         'sanctioned_amount': sanctionedAmount,
+        'sanction_date': sanctionDate?.toIso8601String().split('T').first,
+        'total_recovery': totalRecovery,
+        'firm_name': firmName,
+        'submission_at_bank': submissionAtBank,
+        'email_id': emailId,
+        'statement_status': statementStatus,
         'disbursed_amount': disbursedAmount,
         'interest_rate': interestRate,
         'rate_type': rateType,
