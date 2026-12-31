@@ -1593,7 +1593,7 @@ class _QuotationFormScreenState extends ConsumerState<QuotationFormScreen> {
       }
 
       // Update status to confirmed & approved
-      final nowStr = DateTime.now().toIso8601String();
+      final nowStr = DateTime.now().toUtc().toIso8601String();
       final uid = supabase.auth.currentUser!.id;
       await supabase.from('quotations').update({
         'status': 'confirmed',
@@ -1609,7 +1609,7 @@ class _QuotationFormScreenState extends ConsumerState<QuotationFormScreen> {
       if (widget.pipelineId != null) {
         await supabase.from('sales_pipelines').update({
           'current_step': 'sales_order',
-          'updated_at': DateTime.now().toIso8601String(),
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
         }).eq('id', widget.pipelineId!);
       }
 
@@ -1723,7 +1723,7 @@ class _QuotationFormScreenState extends ConsumerState<QuotationFormScreen> {
         // Update pipeline status to suspended
         await supabase.from('sales_pipelines').update({
           'status': 'suspended',
-          'updated_at': DateTime.now().toIso8601String(),
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
         }).eq('id', widget.pipelineId!);
 
         // Write audit log
@@ -1915,7 +1915,7 @@ class _QuotationFormScreenState extends ConsumerState<QuotationFormScreen> {
       } else {
         // Direct approval (Admin / Sales Head)
         // Update confirmed_by/confirmed_at
-        final nowStr = DateTime.now().toIso8601String();
+        final nowStr = DateTime.now().toUtc().toIso8601String();
         final uid = supabase.auth.currentUser!.id;
         await supabase.from('quotations').update({
           'confirmed_by': uid,
@@ -1930,7 +1930,7 @@ class _QuotationFormScreenState extends ConsumerState<QuotationFormScreen> {
           // Advance pipeline to sales_order
           await supabase.from('sales_pipelines').update({
             'current_step': 'sales_order',
-            'updated_at': DateTime.now().toIso8601String(),
+            'updated_at': DateTime.now().toUtc().toIso8601String(),
           }).eq('id', widget.pipelineId!);
 
           // Write audit log
@@ -1962,7 +1962,7 @@ class _QuotationFormScreenState extends ConsumerState<QuotationFormScreen> {
                     'Your quotation (₹$_grandTotal) has been approved. Sales Order step is now unlocked.',
                 'type': 'step_unlocked',
                 'related_pipeline_id': widget.pipelineId,
-                'created_at': DateTime.now().toIso8601String(),
+                'created_at': DateTime.now().toUtc().toIso8601String(),
               });
             }
           } catch (_) {}
@@ -2330,8 +2330,8 @@ class _QuotationFormScreenState extends ConsumerState<QuotationFormScreen> {
             'confirmed_by': null,
             'confirmed_at': null,
             'pdf_url': null,
-            'created_at': DateTime.now().toIso8601String(),
-            'updated_at': DateTime.now().toIso8601String(),
+            'created_at': DateTime.now().toUtc().toIso8601String(),
+            'updated_at': DateTime.now().toUtc().toIso8601String(),
           }));
       quotationId = id;
     }
@@ -2361,7 +2361,7 @@ class _QuotationFormScreenState extends ConsumerState<QuotationFormScreen> {
         await supabase.from('crm_leads').update({
           'estimated_value': _grandTotal,
           if (newStatus != null) 'status': newStatus,
-          'updated_at': DateTime.now().toIso8601String(),
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
         }).eq('id', effectiveLeadId);
         ref.read(leadsProvider.notifier).load(refresh: true);
       } catch (_) {}

@@ -863,7 +863,7 @@ class ProductCatalogScreen extends ConsumerWidget {
                 final supabase = ref.read(supabaseClientProvider);
                 await supabase.from('products').update({
                   'is_active': false,
-                  'deleted_at': DateTime.now().toIso8601String(),
+                  'deleted_at': DateTime.now().toUtc().toIso8601String(),
                 }).eq('id', product.id);
 
                 ref.invalidate(productsProvider);

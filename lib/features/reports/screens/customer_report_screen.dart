@@ -1481,7 +1481,7 @@ class _CustomerReportScreenState extends ConsumerState<CustomerReportScreen> {
         title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
         subtitle: Text(subtitle, style: TextStyle(color: Colors.grey.shade600, fontSize: 12)),
         trailing: Text(
-          date != null ? DateFormat('dd MMM yy').format(DateTime.parse(date.toString())) : '-',
+          date != null ? DateFormat('dd MMM yy').format(DateTime.parse(date.toString()).toLocal()) : '-',
           style: TextStyle(color: Colors.grey.shade500, fontSize: 11),
         ),
       ),

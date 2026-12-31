@@ -295,13 +295,13 @@ class CustomersNotifier extends StateNotifier<AsyncValue<List<Customer>>> {
         'assigned_to_name': salesUserName,
         'reassignment_requested': false,
         'reassignment_reason': null,
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       }).eq('id', customerId);
     } catch (_) {
       await _supabase.from('customers').update({
         'assigned_to': salesUserId,
         'assigned_to_name': salesUserName,
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       }).eq('id', customerId);
     }
 
@@ -362,13 +362,13 @@ class CustomersNotifier extends StateNotifier<AsyncValue<List<Customer>>> {
         'assigned_to_name': null,
         'reassignment_requested': false,
         'reassignment_reason': null,
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       }).eq('id', customerId);
     } catch (_) {
       await _supabase.from('customers').update({
         'assigned_to': null,
         'assigned_to_name': null,
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       }).eq('id', customerId);
     }
     await refresh();
@@ -384,7 +384,7 @@ class CustomersNotifier extends StateNotifier<AsyncValue<List<Customer>>> {
       await _supabase.from('customers').update({
         'reassignment_requested': true,
         'reassignment_reason': reason,
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       }).eq('id', customerId);
     } catch (_) {
       try {
@@ -414,7 +414,7 @@ class CustomersNotifier extends StateNotifier<AsyncValue<List<Customer>>> {
           'title': 'Customer Reassignment Requested ⚠️',
           'body': 'Sales rep requested reassignment for customer "$customerName". Reason: $reason',
           'type': 'reassignment_request',
-          'created_at': DateTime.now().toIso8601String(),
+          'created_at': DateTime.now().toUtc().toIso8601String(),
         });
       }
     } catch (_) {}
@@ -431,8 +431,8 @@ class CustomersNotifier extends StateNotifier<AsyncValue<List<Customer>>> {
           .maybeSingle();
 
       await _supabase.from('customers').update({
-        'deleted_at': DateTime.now().toIso8601String(),
-        'updated_at': DateTime.now().toIso8601String(),
+        'deleted_at': DateTime.now().toUtc().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       }).eq('id', customerId);
 
       // Synchronously remove or deactivate from customer_profiles
@@ -462,7 +462,7 @@ class CustomersNotifier extends StateNotifier<AsyncValue<List<Customer>>> {
       try {
         await _supabase.from('customers').update({
           'deleted_at': null,
-          'updated_at': DateTime.now().toIso8601String(),
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
         }).eq('id', customerId);
       } catch (e) {
         print('Error updating deleted_at in restoreCustomer: $e');
@@ -632,8 +632,8 @@ class CustomersNotifier extends StateNotifier<AsyncValue<List<Customer>>> {
       // In case any lingering database constraint still prevents hard delete, soft-delete immediately
       try {
         await _supabase.from('customers').update({
-          'deleted_at': DateTime.now().toIso8601String(),
-          'updated_at': DateTime.now().toIso8601String(),
+          'deleted_at': DateTime.now().toUtc().toIso8601String(),
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
         }).eq('id', customerId);
       } catch (_) {}
     }
@@ -741,16 +741,39 @@ final customerSearchProvider =
   return List<Map<String, dynamic>>.from(response as List);
 });
 
-// Checks if a customer has a duplicate candidate in the DB
-final customerDuplicateCandidateProvider = FutureProvider.family<bool, Customer>((ref, customer) async {
+// Returns matching duplicate candidate rows for a customer
+final customerDuplicateMatchesProvider =
+    FutureProvider.family<List<Map<String, dynamic>>, Customer>(
+        (ref, customer) async {
   final name = customer.companyName;
-  if (name.length < 3) return false;
+  if (name.length < 3) return const [];
   try {
     final list = await ref.read(customerSearchProvider(name).future);
-    return list.any((item) => item['id'] != customer.id && (item['similarity_score'] as num? ?? 0.0) >= 0.4);
+    String cleanPhone(String? raw) {
+      if (raw == null) return '';
+      final d = raw.replaceAll(RegExp(r'\D'), '');
+      return d.length > 10 ? d.substring(d.length - 10) : d;
+    }
+
+    final myPhone = cleanPhone(customer.phone);
+    return list.where((item) {
+      if (item['id'] == customer.id) return false;
+      final score = (item['similarity_score'] as num? ?? 0.0).toDouble();
+      final otherPhone = cleanPhone(item['phone']?.toString());
+      final samePhone = myPhone.length >= 7 && otherPhone == myPhone;
+      return samePhone || score >= 0.75;
+    }).toList();
   } catch (_) {
-    return false;
+    return const [];
   }
+});
+
+// Checks if a customer has a duplicate candidate in the DB
+final customerDuplicateCandidateProvider =
+    FutureProvider.family<bool, Customer>((ref, customer) async {
+  final matches =
+      await ref.watch(customerDuplicateMatchesProvider(customer).future);
+  return matches.isNotEmpty;
 });
 
 // Single customer detail with all pipelines

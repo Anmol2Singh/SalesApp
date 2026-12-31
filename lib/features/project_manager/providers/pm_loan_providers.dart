@@ -60,7 +60,7 @@ class PmLoanRepository {
 
   Future<PmLoanAccount> updateAccount(
       String id, Map<String, dynamic> data) async {
-    data['updated_at'] = DateTime.now().toIso8601String();
+    data['updated_at'] = DateTime.now().toUtc().toIso8601String();
     final res = await _supabase
         .from('pm_loan_accounts')
         .update(data)
@@ -87,7 +87,7 @@ class PmLoanRepository {
 
   Future<PmLoanTransaction> updateTransaction(
       String id, Map<String, dynamic> data) async {
-    data['updated_at'] = DateTime.now().toIso8601String();
+    data['updated_at'] = DateTime.now().toUtc().toIso8601String();
     final res = await _supabase
         .from('pm_loan_transactions')
         .update(data)

@@ -55,7 +55,7 @@ class PmLedgerRepository {
 
   Future<PmLedgerEntry> updateLedgerEntry(String id, Map<String, dynamic> data, {bool isPurchase = false}) async {
     final table = isPurchase ? 'pm_purchase_ledger_entries' : 'pm_ledger_entries';
-    data['updated_at'] = DateTime.now().toIso8601String();
+    data['updated_at'] = DateTime.now().toUtc().toIso8601String();
     final res = await _supabase.from(table).update(data).eq('id', id).select().single();
     return PmLedgerEntry.fromJson(res);
   }
@@ -84,7 +84,7 @@ class PmLedgerRepository {
   }
 
   Future<PmPaymentTerm> updatePaymentTerm(String id, Map<String, dynamic> data) async {
-    data['updated_at'] = DateTime.now().toIso8601String();
+    data['updated_at'] = DateTime.now().toUtc().toIso8601String();
     final res = await _supabase.from('pm_payment_terms').update(data).eq('id', id).select().single();
     return PmPaymentTerm.fromJson(res);
   }
@@ -167,7 +167,7 @@ class PmLedgerRepository {
   }
 
   Future<PmChecklistItem> updateChecklistItem(String id, Map<String, dynamic> data) async {
-    data['updated_at'] = DateTime.now().toIso8601String();
+    data['updated_at'] = DateTime.now().toUtc().toIso8601String();
     final res = await _supabase.from('pm_swh_checklist').update(data).eq('id', id).select().single();
     return PmChecklistItem.fromJson(res);
   }

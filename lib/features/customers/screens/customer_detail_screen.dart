@@ -1488,7 +1488,6 @@ class _InfoCard extends ConsumerWidget {
                                   .replaceAll(RegExp(r'\n{3,}'), '\n\n')
                                   .trim();
                               await ref.read(supabaseClientProvider).from('customers').update({
-                                'reassignment_requested': false,
                                 'notes': cleanNotes.isEmpty ? null : cleanNotes,
                               }).eq('id', customer.id);
                               ref.invalidate(customerDetailProvider(customer.id));
@@ -3348,7 +3347,7 @@ class _EditCustomerSheetState extends ConsumerState<_EditCustomerSheet> {
         'address': _addressCtrl.text.trim().isEmpty ? null : _addressCtrl.text.trim(),
         'gst_number': _gstCtrl.text.trim().isEmpty ? null : _gstCtrl.text.trim().toUpperCase(),
         'notes': finalNotes,
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       }).eq('id', widget.customer.id);
 
       ref.invalidate(customerDetailProvider(widget.customer.id));

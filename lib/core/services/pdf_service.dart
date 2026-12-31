@@ -5463,6 +5463,8 @@ class PdfService {
         selectedSections == null || selectedSections.contains('steps');
     final incConversions =
         selectedSections == null || selectedSections.contains('conversions');
+    final incWonLeads =
+        selectedSections == null || selectedSections.contains('won_leads');
 
     String dateStr = dateRangeType.toUpperCase();
     if (dateRangeType == 'custom' &&
@@ -5776,25 +5778,46 @@ class PdfService {
                   'Deal ID',
                   'Customer',
                   'Product',
-                  'Status'
+                  'Status',
+                  'Date',
                 ],
+                columnWidths: {
+                  0: const pw.FixedColumnWidth(26),
+                  1: const pw.FixedColumnWidth(72),
+                  2: const pw.FlexColumnWidth(2.4),
+                  3: const pw.FlexColumnWidth(1.6),
+                  4: const pw.FixedColumnWidth(72),
+                  5: const pw.FixedColumnWidth(66),
+                },
                 data: data.pipelines
                     .asMap()
                     .entries
-                    .map((entry) => [
-                          (entry.key + 1).toString(),
-                          (entry.value['id']?.toString() ?? '').length > 8
-                              ? '${(entry.value['id']?.toString() ?? '').substring(0, 8)}...'
-                              : (entry.value['id']?.toString() ?? ''),
-                          _cleanText(entry.value['customers'] != null
-                              ? entry.value['customers']['customer_name']
-                              : '-'),
-                          _cleanText(entry.value['products'] != null
-                              ? entry.value['products']['name']
-                              : '-'),
-                          entry.value['status']?.toString().toUpperCase() ??
-                              '-',
-                        ])
+                    .map((entry) {
+                      final p = entry.value;
+                      final dealId = (p['deal_id']?.toString() ?? '').trim();
+                      final displayId = dealId.isNotEmpty
+                          ? dealId
+                          : ((p['id']?.toString() ?? '').length > 8
+                              ? '${(p['id']?.toString() ?? '').substring(0, 8)}...'
+                              : (p['id']?.toString() ?? ''));
+                      return [
+                        (entry.key + 1).toString(),
+                        displayId,
+                        _cleanText(p['customers'] != null
+                            ? p['customers']['customer_name']
+                            : '-'),
+                        _cleanText(p['products'] != null
+                            ? p['products']['name']
+                            : '-'),
+                        (p['status']?.toString() ?? '-').toUpperCase().replaceAll('_', ' '),
+                        p['created_at'] != null
+                            ? DateFormat('dd MMM, HH:mm').format(
+                                (DateTime.tryParse(p['created_at'].toString()) ??
+                                        DateTime.now())
+                                    .toLocal())
+                            : '-',
+                      ];
+                    })
                     .toList(),
               ),
             ],
@@ -5898,18 +5921,27 @@ class PdfService {
                 headerStyle: pw.TextStyle(
                     fontWeight: pw.FontWeight.bold,
                     color: PdfColors.white,
-                    fontSize: 10),
+                    fontSize: 9.5),
                 headerDecoration:
                     const pw.BoxDecoration(color: PdfColors.cyan900),
-                cellStyle: const pw.TextStyle(fontSize: 10),
-                cellPadding: const pw.EdgeInsets.all(6),
+                cellStyle: const pw.TextStyle(fontSize: 9.5),
+                cellPadding: const pw.EdgeInsets.all(5),
                 border: pw.TableBorder.all(color: PdfColors.grey300),
+                columnWidths: {
+                  0: const pw.FixedColumnWidth(28),
+                  1: const pw.FlexColumnWidth(2.2),
+                  2: const pw.FlexColumnWidth(2.0),
+                  3: const pw.FixedColumnWidth(68),
+                  4: const pw.FixedColumnWidth(66),
+                  5: const pw.FixedColumnWidth(68),
+                },
                 headers: [
                   'Sr. No.',
                   'Prospect',
                   'Product',
                   'Est. Value',
-                  'Status'
+                  'Status',
+                  'Date',
                 ],
                 data: data.leads.asMap().entries.map((entry) {
                   final l = entry.value;
@@ -5919,6 +5951,12 @@ class PdfService {
                     _cleanText(l['product_name']?.toString() ?? '-'),
                     'Rs. ${l['estimated_value'] ?? 0}',
                     l['status']?.toString() ?? 'New',
+                    l['created_at'] != null
+                        ? DateFormat('dd MMM, HH:mm').format(
+                            (DateTime.tryParse(l['created_at'].toString()) ??
+                                    DateTime.now())
+                                .toLocal())
+                        : '-',
                   ];
                 }).toList(),
               ),
@@ -5932,12 +5970,21 @@ class PdfService {
                 headerStyle: pw.TextStyle(
                     fontWeight: pw.FontWeight.bold,
                     color: PdfColors.white,
-                    fontSize: 10),
+                    fontSize: 9),
                 headerDecoration:
                     const pw.BoxDecoration(color: PdfColors.indigo800),
-                cellStyle: const pw.TextStyle(fontSize: 10),
-                cellPadding: const pw.EdgeInsets.all(6),
+                cellStyle: const pw.TextStyle(fontSize: 9),
+                cellPadding: const pw.EdgeInsets.all(5),
                 border: pw.TableBorder.all(color: PdfColors.grey300),
+                columnWidths: {
+                  0: const pw.FixedColumnWidth(26),
+                  1: const pw.FlexColumnWidth(2.2),
+                  2: const pw.FixedColumnWidth(68),
+                  3: const pw.FlexColumnWidth(1.2),
+                  4: const pw.FixedColumnWidth(58),
+                  5: const pw.FixedColumnWidth(58),
+                  6: const pw.FixedColumnWidth(66),
+                },
                 headers: [
                   'Sr. No.',
                   'Prospect Name',
@@ -5958,8 +6005,9 @@ class PdfService {
                     pr['converted_to_lead_id'] != null ? 'Yes (Lead)' : 'No',
                     pr['created_at'] != null
                         ? DateFormat('dd MMM, HH:mm').format(
-                            DateTime.tryParse(pr['created_at']) ??
-                                DateTime.now())
+                            (DateTime.tryParse(pr['created_at'].toString()) ??
+                                    DateTime.now())
+                                .toLocal())
                         : '-',
                   ];
                 }).toList(),
@@ -5967,41 +6015,96 @@ class PdfService {
             ],
 
             pw.SizedBox(height: 10),
-            if (incConversions && data.conversions.isNotEmpty) ...[
-              buildSectionHeader('CONVERSIONS (${data.conversions.length})',
-                  PdfColors.green900),
-              pw.TableHelper.fromTextArray(
-                headerStyle: pw.TextStyle(
-                    fontWeight: pw.FontWeight.bold,
-                    color: PdfColors.white,
-                    fontSize: 10),
-                headerDecoration:
-                    const pw.BoxDecoration(color: PdfColors.green900),
-                cellStyle: const pw.TextStyle(fontSize: 10),
-                cellPadding: const pw.EdgeInsets.all(6),
-                border: pw.TableBorder.all(color: PdfColors.grey300),
-                columnWidths: {
-                  0: const pw.FixedColumnWidth(26),
-                  1: const pw.FixedColumnWidth(80),
-                  2: const pw.FixedColumnWidth(115),
-                  3: const pw.FlexColumnWidth(2.5),
-                  4: const pw.FixedColumnWidth(65),
-                },
-                headers: ['Sr. No.', 'Type', 'Name', 'Details', 'Time'],
-                data: data.conversions.asMap().entries.map((entry) {
-                  final conv = entry.value;
-                  return [
-                    (entry.key + 1).toString(),
-                    _cleanText(conv['type']?.toString() ?? '-'),
-                    _cleanText(conv['name']?.toString() ?? '-'),
-                    _cleanText(conv['details']?.toString() ?? '-'),
-                    conv['time'] != null
-                        ? DateFormat('dd MMM, HH:mm').format(
-                            DateTime.tryParse(conv['time']) ?? DateTime.now())
-                        : '-',
-                  ];
-                }).toList(),
-              ),
+            if ((incConversions || incWonLeads) && data.conversions.isNotEmpty) ...[
+              ...() {
+                final prospectToLead = data.conversions
+                    .where((c) => !(c['type']?.toString() ?? '')
+                        .toLowerCase()
+                        .contains('customer'))
+                    .toList();
+                final leadToCustomer = data.conversions
+                    .where((c) => (c['type']?.toString() ?? '')
+                        .toLowerCase()
+                        .contains('customer'))
+                    .toList();
+                return <pw.Widget>[
+                  if (incConversions && prospectToLead.isNotEmpty) ...[
+                    buildSectionHeader(
+                        'PROSPECT -> LEAD CONVERSIONS (${prospectToLead.length})',
+                        PdfColors.green900),
+                    pw.TableHelper.fromTextArray(
+                      headerStyle: pw.TextStyle(
+                          fontWeight: pw.FontWeight.bold,
+                          color: PdfColors.white,
+                          fontSize: 9.5),
+                      headerDecoration:
+                          const pw.BoxDecoration(color: PdfColors.green900),
+                      cellStyle: const pw.TextStyle(fontSize: 9.5),
+                      cellPadding: const pw.EdgeInsets.all(5),
+                      border: pw.TableBorder.all(color: PdfColors.grey300),
+                      columnWidths: {
+                        0: const pw.FixedColumnWidth(26),
+                        1: const pw.FixedColumnWidth(120),
+                        2: const pw.FlexColumnWidth(2.4),
+                        3: const pw.FixedColumnWidth(68),
+                      },
+                      headers: ['Sr. No.', 'Name', 'Details', 'Date'],
+                      data: prospectToLead.asMap().entries.map((entry) {
+                        final conv = entry.value;
+                        return [
+                          (entry.key + 1).toString(),
+                          _cleanText(conv['name']?.toString() ?? '-'),
+                          _cleanText(conv['details']?.toString() ?? '-'),
+                          conv['time'] != null
+                              ? DateFormat('dd MMM, HH:mm').format(
+                                  (DateTime.tryParse(conv['time'].toString()) ??
+                                          DateTime.now())
+                                      .toLocal())
+                              : '-',
+                        ];
+                      }).toList(),
+                    ),
+                    pw.SizedBox(height: 10),
+                  ],
+                  if (incWonLeads && leadToCustomer.isNotEmpty) ...[
+                    buildSectionHeader(
+                        'CUSTOMERS WON - LEAD TO CUSTOMER (${leadToCustomer.length})',
+                        PdfColors.teal800),
+                    pw.TableHelper.fromTextArray(
+                      headerStyle: pw.TextStyle(
+                          fontWeight: pw.FontWeight.bold,
+                          color: PdfColors.white,
+                          fontSize: 9.5),
+                      headerDecoration:
+                          const pw.BoxDecoration(color: PdfColors.teal800),
+                      cellStyle: const pw.TextStyle(fontSize: 9.5),
+                      cellPadding: const pw.EdgeInsets.all(5),
+                      border: pw.TableBorder.all(color: PdfColors.grey300),
+                      columnWidths: {
+                        0: const pw.FixedColumnWidth(26),
+                        1: const pw.FixedColumnWidth(125),
+                        2: const pw.FlexColumnWidth(2.4),
+                        3: const pw.FixedColumnWidth(68),
+                      },
+                      headers: ['Sr. No.', 'Customer Name', 'Details', 'Date'],
+                      data: leadToCustomer.asMap().entries.map((entry) {
+                        final conv = entry.value;
+                        return [
+                          (entry.key + 1).toString(),
+                          _cleanText(conv['name']?.toString() ?? '-'),
+                          _cleanText(conv['details']?.toString() ?? '-'),
+                          conv['time'] != null
+                              ? DateFormat('dd MMM, HH:mm').format(
+                                  (DateTime.tryParse(conv['time'].toString()) ??
+                                          DateTime.now())
+                                      .toLocal())
+                              : '-',
+                        ];
+                      }).toList(),
+                    ),
+                  ],
+                ];
+              }(),
             ],
 
             pw.SizedBox(height: 10),
@@ -6098,6 +6201,8 @@ class PdfService {
         selectedSections == null || selectedSections.contains('steps');
     final incConversions =
         selectedSections == null || selectedSections.contains('conversions');
+    final incWonLeads =
+        selectedSections == null || selectedSections.contains('won_leads');
 
     String dateStr = dateRangeType.toUpperCase();
     if (dateRangeType == 'custom' &&
@@ -6417,28 +6522,46 @@ class PdfService {
                     'Deal ID',
                     'Customer',
                     'Product',
-                    'Status'
+                    'Status',
+                    'Date',
                   ],
+                  columnWidths: {
+                    0: const pw.FixedColumnWidth(26),
+                    1: const pw.FixedColumnWidth(72),
+                    2: const pw.FlexColumnWidth(2.4),
+                    3: const pw.FlexColumnWidth(1.6),
+                    4: const pw.FixedColumnWidth(72),
+                    5: const pw.FixedColumnWidth(66),
+                  },
                   data: uData.pipelines
                       .asMap()
                       .entries
-                      .map((entry) => [
-                            (entry.key + 1).toString(),
-                            (entry.value['id']?.toString() ?? '').length > 8
-                                ? '${(entry.value['id']?.toString() ?? '').substring(0, 8)}...'
-                                : (entry.value['id']?.toString() ?? ''),
-                            entry.value['customers'] != null
-                                ? entry.value['customers']['customer_name']
-                                        ?.toString() ??
-                                    '-'
-                                : '-',
-                            entry.value['products'] != null
-                                ? entry.value['products']['name']?.toString() ??
-                                    '-'
-                                : '-',
-                            entry.value['status']?.toString().toUpperCase() ??
-                                '-',
-                          ])
+                      .map((entry) {
+                        final p = entry.value;
+                        final dealId = (p['deal_id']?.toString() ?? '').trim();
+                        final displayId = dealId.isNotEmpty
+                            ? dealId
+                            : ((p['id']?.toString() ?? '').length > 8
+                                ? '${(p['id']?.toString() ?? '').substring(0, 8)}...'
+                                : (p['id']?.toString() ?? ''));
+                        return [
+                          (entry.key + 1).toString(),
+                          displayId,
+                          p['customers'] != null
+                              ? p['customers']['customer_name']?.toString() ?? '-'
+                              : '-',
+                          p['products'] != null
+                              ? p['products']['name']?.toString() ?? '-'
+                              : '-',
+                          (p['status']?.toString() ?? '-').toUpperCase().replaceAll('_', ' '),
+                          p['created_at'] != null
+                              ? DateFormat('dd MMM, HH:mm').format(
+                                  (DateTime.tryParse(p['created_at'].toString()) ??
+                                          DateTime.now())
+                                      .toLocal())
+                              : '-',
+                        ];
+                      })
                       .toList(),
                 ),
               ],
@@ -6554,7 +6677,8 @@ class PdfService {
                     'Prospect',
                     'Product',
                     'Est. Value',
-                    'Status'
+                    'Status',
+                    'Date',
                   ],
                   data: uData.leads.asMap().entries.map((entry) {
                     final l = entry.value;
@@ -6564,6 +6688,11 @@ class PdfService {
                       _cleanText(l['product_name']?.toString() ?? '-'),
                       'Rs. ${l['estimated_value'] ?? 0}',
                       l['status']?.toString() ?? 'New',
+                      l['created_at'] != null
+                          ? DateFormat('dd MMM, HH:mm').format(
+                              DateTime.tryParse(l['created_at'].toString()) ??
+                                  DateTime.now())
+                          : '-',
                     ];
                   }).toList(),
                 ),
@@ -6578,12 +6707,21 @@ class PdfService {
                   headerStyle: pw.TextStyle(
                       fontWeight: pw.FontWeight.bold,
                       color: PdfColors.white,
-                      fontSize: 9),
+                      fontSize: 8.5),
                   headerDecoration:
                       const pw.BoxDecoration(color: PdfColors.indigo800),
-                  cellStyle: const pw.TextStyle(fontSize: 9),
+                  cellStyle: const pw.TextStyle(fontSize: 8.5),
                   cellPadding: const pw.EdgeInsets.all(5),
                   border: pw.TableBorder.all(color: PdfColors.grey300),
+                  columnWidths: {
+                    0: const pw.FixedColumnWidth(26),
+                    1: const pw.FlexColumnWidth(2.2),
+                    2: const pw.FixedColumnWidth(68),
+                    3: const pw.FlexColumnWidth(1.2),
+                    4: const pw.FixedColumnWidth(58),
+                    5: const pw.FixedColumnWidth(58),
+                    6: const pw.FixedColumnWidth(66),
+                  },
                   headers: [
                     'Sr. No.',
                     'Prospect Name',
@@ -6613,41 +6751,94 @@ class PdfService {
               ],
 
               pw.SizedBox(height: 10),
-              if (incConversions && uData.conversions.isNotEmpty) ...[
-                buildSectionHeader('CONVERSIONS (${uData.conversions.length})',
-                    PdfColors.green900),
-                pw.TableHelper.fromTextArray(
-                  headerStyle: pw.TextStyle(
-                      fontWeight: pw.FontWeight.bold,
-                      color: PdfColors.white,
-                      fontSize: 9),
-                  headerDecoration:
-                      const pw.BoxDecoration(color: PdfColors.green900),
-                  cellStyle: const pw.TextStyle(fontSize: 9),
-                  cellPadding: const pw.EdgeInsets.all(5),
-                  border: pw.TableBorder.all(color: PdfColors.grey300),
-                  columnWidths: {
-                    0: const pw.FixedColumnWidth(26),
-                    1: const pw.FixedColumnWidth(80),
-                    2: const pw.FixedColumnWidth(115),
-                    3: const pw.FlexColumnWidth(2.5),
-                    4: const pw.FixedColumnWidth(65),
-                  },
-                  headers: ['Sr. No.', 'Type', 'Name', 'Details', 'Time'],
-                  data: uData.conversions.asMap().entries.map((entry) {
-                    final conv = entry.value;
-                    return [
-                      (entry.key + 1).toString(),
-                      _cleanText(conv['type']?.toString() ?? '-'),
-                      _cleanText(conv['name']?.toString() ?? '-'),
-                      _cleanText(conv['details']?.toString() ?? '-'),
-                      conv['time'] != null
-                          ? DateFormat('dd MMM, HH:mm').format(
-                              DateTime.tryParse(conv['time']) ?? DateTime.now())
-                          : '-',
-                    ];
-                  }).toList(),
-                ),
+              if ((incConversions || incWonLeads) && uData.conversions.isNotEmpty) ...[
+                ...() {
+                  final prospectToLead = uData.conversions
+                      .where((c) => !(c['type']?.toString() ?? '')
+                          .toLowerCase()
+                          .contains('customer'))
+                      .toList();
+                  final leadToCustomer = uData.conversions
+                      .where((c) => (c['type']?.toString() ?? '')
+                          .toLowerCase()
+                          .contains('customer'))
+                      .toList();
+                  return <pw.Widget>[
+                    if (incConversions && prospectToLead.isNotEmpty) ...[
+                      buildSectionHeader(
+                          'PROSPECT -> LEAD CONVERSIONS (${prospectToLead.length})',
+                          PdfColors.green900),
+                      pw.TableHelper.fromTextArray(
+                        headerStyle: pw.TextStyle(
+                            fontWeight: pw.FontWeight.bold,
+                            color: PdfColors.white,
+                            fontSize: 9),
+                        headerDecoration:
+                            const pw.BoxDecoration(color: PdfColors.green900),
+                        cellStyle: const pw.TextStyle(fontSize: 9),
+                        cellPadding: const pw.EdgeInsets.all(5),
+                        border: pw.TableBorder.all(color: PdfColors.grey300),
+                        columnWidths: {
+                          0: const pw.FixedColumnWidth(26),
+                          1: const pw.FixedColumnWidth(120),
+                          2: const pw.FlexColumnWidth(2.4),
+                          3: const pw.FixedColumnWidth(68),
+                        },
+                        headers: ['Sr. No.', 'Name', 'Details', 'Date'],
+                        data: prospectToLead.asMap().entries.map((entry) {
+                          final conv = entry.value;
+                          return [
+                            (entry.key + 1).toString(),
+                            _cleanText(conv['name']?.toString() ?? '-'),
+                            _cleanText(conv['details']?.toString() ?? '-'),
+                            conv['time'] != null
+                                ? DateFormat('dd MMM, HH:mm').format(
+                                    DateTime.tryParse(conv['time']) ??
+                                        DateTime.now())
+                                : '-',
+                          ];
+                        }).toList(),
+                      ),
+                      pw.SizedBox(height: 10),
+                    ],
+                    if (incWonLeads && leadToCustomer.isNotEmpty) ...[
+                      buildSectionHeader(
+                          'CUSTOMERS WON - LEAD TO CUSTOMER (${leadToCustomer.length})',
+                          PdfColors.teal800),
+                      pw.TableHelper.fromTextArray(
+                        headerStyle: pw.TextStyle(
+                            fontWeight: pw.FontWeight.bold,
+                            color: PdfColors.white,
+                            fontSize: 9),
+                        headerDecoration:
+                            const pw.BoxDecoration(color: PdfColors.teal800),
+                        cellStyle: const pw.TextStyle(fontSize: 9),
+                        cellPadding: const pw.EdgeInsets.all(5),
+                        border: pw.TableBorder.all(color: PdfColors.grey300),
+                        columnWidths: {
+                          0: const pw.FixedColumnWidth(26),
+                          1: const pw.FixedColumnWidth(125),
+                          2: const pw.FlexColumnWidth(2.4),
+                          3: const pw.FixedColumnWidth(68),
+                        },
+                        headers: ['Sr. No.', 'Customer Name', 'Details', 'Date'],
+                        data: leadToCustomer.asMap().entries.map((entry) {
+                          final conv = entry.value;
+                          return [
+                            (entry.key + 1).toString(),
+                            _cleanText(conv['name']?.toString() ?? '-'),
+                            _cleanText(conv['details']?.toString() ?? '-'),
+                            conv['time'] != null
+                                ? DateFormat('dd MMM, HH:mm').format(
+                                    DateTime.tryParse(conv['time']) ??
+                                        DateTime.now())
+                                : '-',
+                          ];
+                        }).toList(),
+                      ),
+                    ],
+                  ];
+                }(),
               ],
 
               pw.SizedBox(height: 10),

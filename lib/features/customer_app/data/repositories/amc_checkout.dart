@@ -90,7 +90,7 @@ class AmcCheckout {
       receipts.add({
         ...data,
         'payment_id': payment,
-        'recorded_at': DateTime.now().toIso8601String()
+        'recorded_at': DateTime.now().toUtc().toIso8601String()
       });
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_key, jsonEncode(receipts));

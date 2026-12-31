@@ -294,7 +294,7 @@ class NotificationService {
             'user_id': userId,
             'token': token,
             'platform': Platform.isAndroid ? 'android' : (Platform.isIOS ? 'ios' : 'other'),
-            'updated_at': DateTime.now().toIso8601String(),
+            'updated_at': DateTime.now().toUtc().toIso8601String(),
           },
           onConflict: 'token',
         );
@@ -313,7 +313,7 @@ class NotificationService {
               'user_id': userId,
               'token': newToken,
               'platform': Platform.isAndroid ? 'android' : (Platform.isIOS ? 'ios' : 'other'),
-              'updated_at': DateTime.now().toIso8601String(),
+              'updated_at': DateTime.now().toUtc().toIso8601String(),
             },
             onConflict: 'token',
           );

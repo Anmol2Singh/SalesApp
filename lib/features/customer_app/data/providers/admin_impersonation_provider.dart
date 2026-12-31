@@ -150,7 +150,7 @@ Future<String> exitAdminCustomerView(WidgetRef ref) async {
     try {
       await Supabase.instance.client
           .from('admin_customer_impersonation_logs')
-          .update({'ended_at': DateTime.now().toIso8601String()})
+          .update({'ended_at': DateTime.now().toUtc().toIso8601String()})
           .eq('id', auditLogId);
     } catch (_) {}
   }

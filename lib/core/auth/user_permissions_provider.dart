@@ -248,7 +248,7 @@ class UserPermissionsService {
                   'permission_key': e.key,
                   'is_allowed': e.value,
                   'updated_by': currentUserId,
-                  'updated_at': DateTime.now().toIso8601String(),
+                  'updated_at': DateTime.now().toUtc().toIso8601String(),
                 })
             .toList();
         await supabase

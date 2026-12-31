@@ -211,7 +211,7 @@ class _BoomBarrierSettingsScreenState
               'image_path': imagePath,
               'specs': {'rows': specs},
               'is_active': true,
-              'updated_at': DateTime.now().toIso8601String(),
+              'updated_at': DateTime.now().toUtc().toIso8601String(),
             },
             onConflict: 'kind,model_no',
           );
@@ -232,7 +232,7 @@ class _BoomBarrierSettingsScreenState
               'logo_path': _logoImagePath ?? '',
               'stamp_path': _stampImagePath ?? '',
               'is_active': true,
-              'updated_at': DateTime.now().toIso8601String(),
+              'updated_at': DateTime.now().toUtc().toIso8601String(),
             },
             onConflict: 'key',
           );

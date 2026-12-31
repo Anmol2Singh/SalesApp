@@ -582,7 +582,7 @@ class _FactoryOrderScreenState extends ConsumerState<FactoryOrderScreen> {
         'product_name': _pipeline?.product?.name ?? '',
         'section_title': finalTitle,
         'fields': newDefs.map((d) => d.toJson()).toList(),
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       };
 
       // Save locally

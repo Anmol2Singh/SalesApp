@@ -720,7 +720,7 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
           'model_number': modelWithCap,
           'category': product.category,
           'selected_capacity': selectedCapacity,
-          'created_at': DateTime.now().toIso8601String(),
+          'created_at': DateTime.now().toUtc().toIso8601String(),
           'status': 'requested',
         };
         list.insert(0, newEntry);
@@ -737,7 +737,7 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
           'product_name': product.productName,
           'model_number': modelWithCap,
           'status': 'requested',
-          'created_at': DateTime.now().toIso8601String(),
+          'created_at': DateTime.now().toUtc().toIso8601String(),
         });
       } catch (e) {
         debugPrint('Direct product_inquiries insert error (non-fatal): $e');
@@ -754,7 +754,7 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
           'notes':
               'Booked via Customer Portal ($inquiryId)${selectedCapacity != null ? " - Capacity: $selectedCapacity" : ""}',
           'status': 'new',
-          'created_at': DateTime.now().toIso8601String(),
+          'created_at': DateTime.now().toUtc().toIso8601String(),
         });
       } catch (e) {
         debugPrint('CRM lead insert error (non-fatal): $e');
@@ -784,7 +784,7 @@ class _ProductDetailScreenState extends ConsumerState<ProductDetailScreen> {
                 'body':
                     'Respected customer $name ($phone) has shown interest in following product: ${product.productName} (${selectedCapacity != null ? "Capacity: $selectedCapacity, " : ""}Model: ${product.modelNumber}). Our sales will contact them shortly.',
                 'type': 'product_interest',
-                'created_at': DateTime.now().toIso8601String(),
+                'created_at': DateTime.now().toUtc().toIso8601String(),
               });
             }
           }

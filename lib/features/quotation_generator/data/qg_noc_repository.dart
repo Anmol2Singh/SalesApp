@@ -338,7 +338,7 @@ class QgNocRepository {
       'noc_no': 'DRAFT-${DateTime.now().millisecondsSinceEpoch}',
       'version': 1,
       'is_current': true,
-      'issued_on': DateTime.now().toIso8601String().split('T').first,
+      'issued_on': DateTime.now().toUtc().toIso8601String().split('T').first,
       'payload': payload,
     };
 
@@ -507,7 +507,7 @@ class QgNocRepository {
                 'payload': payload,
                 'pdf_path': pdfPath,
                 'status': 'issued',
-                'issued_on': DateTime.now().toIso8601String().split('T').first,
+                'issued_on': DateTime.now().toUtc().toIso8601String().split('T').first,
               })
               .eq('id', existing['id'])
               .select()

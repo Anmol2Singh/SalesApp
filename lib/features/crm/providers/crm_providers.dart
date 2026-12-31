@@ -85,10 +85,10 @@ class ProspectsNotifier extends StateNotifier<AsyncValue<List<Prospect>>> {
 
       // Choice: Filter prospects by created_at (when prospect was registered into CRM)
       if (_currentDateFilter.startDate != null) {
-        query = query.gte('created_at', _currentDateFilter.startDate!.toIso8601String());
+        query = query.gte('created_at', _currentDateFilter.startDate!.toUtc().toIso8601String());
       }
       if (_currentDateFilter.endDate != null) {
-        query = query.lte('created_at', _currentDateFilter.endDate!.toIso8601String());
+        query = query.lte('created_at', _currentDateFilter.endDate!.toUtc().toIso8601String());
       }
 
       query = query.order('created_at', ascending: false);
@@ -163,7 +163,7 @@ class ProspectsNotifier extends StateNotifier<AsyncValue<List<Prospect>>> {
       'assigned_to': salesUserId,
       'reassignment_requested': false,
       'reassignment_reason': null,
-      'updated_at': DateTime.now().toIso8601String(),
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
     };
     if (cleanNotes != null) {
       updateData['notes'] = cleanNotes;
@@ -175,7 +175,7 @@ class ProspectsNotifier extends StateNotifier<AsyncValue<List<Prospect>>> {
       await _supabase.from('crm_prospects').update({
         'assigned_to': salesUserId,
         if (cleanNotes != null) 'notes': cleanNotes,
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       }).eq('id', prospectId);
     }
 
@@ -203,14 +203,14 @@ class ProspectsNotifier extends StateNotifier<AsyncValue<List<Prospect>>> {
       'assigned_to': null,
       'reassignment_requested': false,
       'reassignment_reason': null,
-      'updated_at': DateTime.now().toIso8601String(),
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
     };
     try {
       await _supabase.from('crm_prospects').update(updateData).eq('id', prospectId);
     } catch (_) {
       await _supabase.from('crm_prospects').update({
         'assigned_to': null,
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       }).eq('id', prospectId);
     }
     await load();
@@ -228,7 +228,7 @@ class ProspectsNotifier extends StateNotifier<AsyncValue<List<Prospect>>> {
       await _supabase.from('crm_prospects').update({
         'reassignment_requested': true,
         'reassignment_reason': note,
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       }).eq('id', prospectId);
     } catch (_) {
       try {
@@ -258,7 +258,7 @@ class ProspectsNotifier extends StateNotifier<AsyncValue<List<Prospect>>> {
           'title': 'Prospect Reassignment Requested ⚠️',
           'body': 'Sales rep requested reassignment for prospect "${prospectName ?? 'Prospect'}". Reason: $note',
           'type': 'prospect_transfer_request',
-          'created_at': DateTime.now().toIso8601String(),
+          'created_at': DateTime.now().toUtc().toIso8601String(),
         });
       }
     } catch (_) {}
@@ -274,7 +274,7 @@ class ProspectsNotifier extends StateNotifier<AsyncValue<List<Prospect>>> {
       await _supabase.from('crm_prospects').update({
         'reassignment_requested': false,
         'reassignment_reason': 'Request Cancelled by Salesperson',
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       }).eq('id', prospectId);
     } catch (_) {
       try {
@@ -305,7 +305,7 @@ class ProspectsNotifier extends StateNotifier<AsyncValue<List<Prospect>>> {
           'title': 'Prospect Reassignment Cancelled ℹ️',
           'body': 'Sales rep cancelled the reassignment request for prospect "${prospectName ?? 'Prospect'}".',
           'type': 'prospect_transfer_cancelled',
-          'created_at': DateTime.now().toIso8601String(),
+          'created_at': DateTime.now().toUtc().toIso8601String(),
         });
       }
     } catch (_) {}
@@ -425,8 +425,8 @@ class ProspectsNotifier extends StateNotifier<AsyncValue<List<Prospect>>> {
         if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
         if (isSalesOrSalesHead) 'assigned_to': _userId,
         'created_by': _userId,
-        'created_at': DateTime.now().toIso8601String(),
-        'updated_at': DateTime.now().toIso8601String(),
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       };
 
       final response = await _supabase.from('crm_prospects').insert(data).select().single();
@@ -482,7 +482,7 @@ class ProspectsNotifier extends StateNotifier<AsyncValue<List<Prospect>>> {
         if (company != null) 'company': company.trim(),
         if (source != null) 'source': source,
         if (notes != null) 'notes': notes.trim(),
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       };
       await _supabase.from('crm_prospects').update(data).eq('id', prospectId);
       await load();
@@ -560,8 +560,8 @@ class ProspectsNotifier extends StateNotifier<AsyncValue<List<Prospect>>> {
         'converted_by': _userId,
         if (converterName != null) 'converted_by_name': converterName,
         'created_by': _userId,
-        'created_at': DateTime.now().toIso8601String(),
-        'updated_at': DateTime.now().toIso8601String(),
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       };
 
       final leadRes = await _supabase.from('crm_leads').insert(leadData).select().single();
@@ -570,7 +570,7 @@ class ProspectsNotifier extends StateNotifier<AsyncValue<List<Prospect>>> {
       // Update prospect
       await _supabase.from('crm_prospects').update({
         'converted_to_lead_id': leadId,
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       }).eq('id', prospectId);
 
       await load();
@@ -649,10 +649,10 @@ class LeadsNotifier extends StateNotifier<AsyncValue<List<Lead>>> {
 
       // Choice: Filter leads by created_at (when lead opportunity was created in CRM)
       if (_currentDateFilter.startDate != null) {
-        query = query.gte('created_at', _currentDateFilter.startDate!.toIso8601String());
+        query = query.gte('created_at', _currentDateFilter.startDate!.toUtc().toIso8601String());
       }
       if (_currentDateFilter.endDate != null) {
-        query = query.lte('created_at', _currentDateFilter.endDate!.toIso8601String());
+        query = query.lte('created_at', _currentDateFilter.endDate!.toUtc().toIso8601String());
       }
 
       query = query.order('created_at', ascending: false);
@@ -774,8 +774,8 @@ class LeadsNotifier extends StateNotifier<AsyncValue<List<Lead>>> {
                 'phone': contactPhone.trim(),
                 'source': 'Manual',
                 'created_by': _userId,
-                'created_at': DateTime.now().toIso8601String(),
-                'updated_at': DateTime.now().toIso8601String(),
+                'created_at': DateTime.now().toUtc().toIso8601String(),
+                'updated_at': DateTime.now().toUtc().toIso8601String(),
               }).select().single();
               finalProspectId = prospectRes['id'] as String;
             }
@@ -806,8 +806,8 @@ class LeadsNotifier extends StateNotifier<AsyncValue<List<Lead>>> {
         if (components != null && components.isNotEmpty) 'components': components,
         if (assignedSalesperson != null) 'assigned_to': assignedSalesperson,
         'created_by': _userId,
-        'created_at': DateTime.now().toIso8601String(),
-        'updated_at': DateTime.now().toIso8601String(),
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       };
 
       final leadRes = await _supabase.from('crm_leads').insert(leadData).select().single();
@@ -816,7 +816,7 @@ class LeadsNotifier extends StateNotifier<AsyncValue<List<Lead>>> {
       if (finalProspectId != null) {
         await _supabase.from('crm_prospects').update({
           'converted_to_lead_id': newLead.id,
-          'updated_at': DateTime.now().toIso8601String(),
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
         }).eq('id', finalProspectId);
       }
 
@@ -831,7 +831,7 @@ class LeadsNotifier extends StateNotifier<AsyncValue<List<Lead>>> {
     try {
       await _supabase.from('crm_leads').update({
         'status': status,
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       }).eq('id', leadId);
       await load();
     } catch (e) {
@@ -856,7 +856,7 @@ class LeadsNotifier extends StateNotifier<AsyncValue<List<Lead>>> {
       'assigned_to': salesUserId,
       'reassignment_requested': false,
       'reassignment_reason': null,
-      'updated_at': DateTime.now().toIso8601String(),
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
     };
     if (cleanNotes != null) {
       updateData['notes'] = cleanNotes;
@@ -868,7 +868,7 @@ class LeadsNotifier extends StateNotifier<AsyncValue<List<Lead>>> {
       await _supabase.from('crm_leads').update({
         'assigned_to': salesUserId,
         if (cleanNotes != null) 'notes': cleanNotes,
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       }).eq('id', leadId);
     }
 
@@ -896,14 +896,14 @@ class LeadsNotifier extends StateNotifier<AsyncValue<List<Lead>>> {
       'assigned_to': null,
       'reassignment_requested': false,
       'reassignment_reason': null,
-      'updated_at': DateTime.now().toIso8601String(),
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
     };
     try {
       await _supabase.from('crm_leads').update(updateData).eq('id', leadId);
     } catch (_) {
       await _supabase.from('crm_leads').update({
         'assigned_to': null,
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       }).eq('id', leadId);
     }
     await load();
@@ -921,7 +921,7 @@ class LeadsNotifier extends StateNotifier<AsyncValue<List<Lead>>> {
       await _supabase.from('crm_leads').update({
         'reassignment_requested': true,
         'reassignment_reason': note,
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       }).eq('id', leadId);
     } catch (_) {
       try {
@@ -951,7 +951,7 @@ class LeadsNotifier extends StateNotifier<AsyncValue<List<Lead>>> {
           'title': 'Lead Reassignment Requested ⚠️',
           'body': 'Sales rep requested reassignment for lead "${leadName ?? 'Lead'}". Reason: $note',
           'type': 'lead_transfer_request',
-          'created_at': DateTime.now().toIso8601String(),
+          'created_at': DateTime.now().toUtc().toIso8601String(),
         });
       }
     } catch (_) {}
@@ -967,7 +967,7 @@ class LeadsNotifier extends StateNotifier<AsyncValue<List<Lead>>> {
       await _supabase.from('crm_leads').update({
         'reassignment_requested': false,
         'reassignment_reason': 'Request Cancelled by Salesperson',
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       }).eq('id', leadId);
     } catch (_) {
       try {
@@ -998,7 +998,7 @@ class LeadsNotifier extends StateNotifier<AsyncValue<List<Lead>>> {
           'title': 'Lead Reassignment Cancelled ℹ️',
           'body': 'Sales rep cancelled the reassignment request for lead "${leadName ?? 'Lead'}".',
           'type': 'lead_transfer_cancelled',
-          'created_at': DateTime.now().toIso8601String(),
+          'created_at': DateTime.now().toUtc().toIso8601String(),
         });
       }
     } catch (_) {}
@@ -1198,7 +1198,7 @@ class LeadsNotifier extends StateNotifier<AsyncValue<List<Lead>>> {
 
         // Backfill any newly provided fields if empty on existing customer
         final updates = <String, dynamic>{
-          'updated_at': DateTime.now().toIso8601String(),
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
         };
         if ((existing['address'] == null || (existing['address'] as String).isEmpty) &&
             address != null && address.trim().isNotEmpty) {
@@ -1231,8 +1231,8 @@ class LeadsNotifier extends StateNotifier<AsyncValue<List<Lead>>> {
           if (currentLead?.assignedTo != null) 'assigned_to': currentLead!.assignedTo,
           'converted_by': _userId,
           'converted_by_name': staffName ?? 'Staff',
-          'created_at': DateTime.now().toIso8601String(),
-          'updated_at': DateTime.now().toIso8601String(),
+          'created_at': DateTime.now().toUtc().toIso8601String(),
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
         };
 
         final custRes = await _supabase.from('customers').insert(customerData).select().single();
@@ -1367,7 +1367,7 @@ class LeadsNotifier extends StateNotifier<AsyncValue<List<Lead>>> {
             }
           } catch (_) {}
 
-          final nowIso = DateTime.now().toIso8601String();
+          final nowIso = DateTime.now().toUtc().toIso8601String();
           final pipelineRes = await _supabase.from('sales_pipelines').insert({
             'customer_id': customerId,
             'product_id': productId,
@@ -1399,7 +1399,7 @@ class LeadsNotifier extends StateNotifier<AsyncValue<List<Lead>>> {
       // 5. Link quotation to deal if one existed & set order_date to current date
       if (quotationIdToLink != null) {
         try {
-          final nowIso = DateTime.now().toIso8601String();
+          final nowIso = DateTime.now().toUtc().toIso8601String();
           await _supabase.from('quotations').update({
             'is_final': true,
             'status': 'confirmed',
@@ -1417,7 +1417,7 @@ class LeadsNotifier extends StateNotifier<AsyncValue<List<Lead>>> {
         'converted_to_customer_id': customerId,
         'converted_by': _userId,
         'converted_by_name': staffName ?? 'Staff',
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       }).eq('id', leadId);
 
       await load();
@@ -1524,7 +1524,7 @@ class LeadCommunicationsNotifier extends StateNotifier<AsyncValue<List<Communica
         'type': type,
         'summary': summary.trim(),
         'logged_by': _userId,
-        'created_at': DateTime.now().toIso8601String(),
+        'created_at': DateTime.now().toUtc().toIso8601String(),
       };
 
       try {
@@ -1921,10 +1921,10 @@ class CrmWonCustomersNotifier extends StateNotifier<AsyncValue<List<Lead>>> {
 
       // Choice: Filter converted customers by updated_at (date the deal was won/converted)
       if (_currentDateFilter.startDate != null) {
-        query = query.gte('updated_at', _currentDateFilter.startDate!.toIso8601String());
+        query = query.gte('updated_at', _currentDateFilter.startDate!.toUtc().toIso8601String());
       }
       if (_currentDateFilter.endDate != null) {
-        query = query.lte('updated_at', _currentDateFilter.endDate!.toIso8601String());
+        query = query.lte('updated_at', _currentDateFilter.endDate!.toUtc().toIso8601String());
       }
 
       query = query.order('updated_at', ascending: false);
@@ -2071,7 +2071,7 @@ class ProspectCommunicationsNotifier
       'summary': summary.trim(),
       'logged_by': _userId ?? '',
       'logged_by_name': _userName ?? 'Staff',
-      'created_at': DateTime.now().toIso8601String(),
+      'created_at': DateTime.now().toUtc().toIso8601String(),
     };
 
     final updatedList = <Map<String, dynamic>>[

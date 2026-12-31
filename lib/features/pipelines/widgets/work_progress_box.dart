@@ -3241,7 +3241,7 @@ class _WorkProgressBoxState extends ConsumerState<WorkProgressBox> {
             ...challans.map((dc) {
               final dcNum = dc['challan_number']?.toString() ?? 'Challan';
               final dStr = dc['date'] != null
-                  ? DateFormat('dd MMM yyyy').format(DateTime.tryParse(dc['date'].toString()) ?? DateTime.now())
+                  ? DateFormat('dd MMM yyyy').format((DateTime.tryParse(dc['date'].toString()) ?? DateTime.now()).toLocal())
                   : '';
               final itemCount = dc['item_count'] ?? (dc['items'] as List?)?.length ?? 0;
               final receiver = dc['delivery_taken_by']?.toString();

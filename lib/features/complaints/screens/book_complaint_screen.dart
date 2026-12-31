@@ -424,7 +424,7 @@ class _BookComplaintScreenState extends ConsumerState<BookComplaintScreen> {
         final supabase = ref.read(supabaseClientProvider);
         await supabase.from('customers').update({
           'address': updatedAddress,
-          'updated_at': DateTime.now().toIso8601String(),
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
         }).eq('id', _selectedCustomer!.id);
         ref.invalidate(serviceCustomersNotifierProvider);
         ref.invalidate(customersNotifierProvider);

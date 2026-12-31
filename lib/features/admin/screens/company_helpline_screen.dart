@@ -147,7 +147,7 @@ class _CompanyHelplineScreenState extends ConsumerState<CompanyHelplineScreen> {
         'working_hours': _hoursCtrl.text.trim(),
         'address': _addressCtrl.text.trim(),
         'gstin': _gstinCtrl.text.trim(),
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       };
 
       // 1. Save to local persistent storage for instant and offline availability
@@ -171,7 +171,7 @@ class _CompanyHelplineScreenState extends ConsumerState<CompanyHelplineScreen> {
           'support_email': _emailCtrl.text.trim(),
           'working_hours': _hoursCtrl.text.trim(),
           'support_address': _addressCtrl.text.trim(),
-          'updated_at': DateTime.now().toIso8601String(),
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
         });
       } catch (e) {
         debugPrint('company_settings upsert error: $e');

@@ -901,7 +901,10 @@ class _CustomerTile extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final hasDuplicate = ref.watch(customerDuplicateCandidateProvider(customer)).value ?? false;
+    final duplicateMatches =
+        ref.watch(customerDuplicateMatchesProvider(customer)).value ??
+            const <Map<String, dynamic>>[];
+    final hasDuplicate = duplicateMatches.isNotEmpty;
 
     return GestureDetector(
       onTap: () => context.push(
@@ -996,28 +999,91 @@ class _CustomerTile extends ConsumerWidget {
                       ],
                       if (hasDuplicate) ...[
                         const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: AppColors.warningLight,
-                            borderRadius: BorderRadius.circular(4),
-                            border: Border.all(color: AppColors.warning.withOpacity(0.3)),
-                          ),
-                          child: const Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.warning, size: 10, color: AppColors.warning),
-                              SizedBox(width: 2),
-                              Text(
-                                'Duplicate',
-                                style: TextStyle(
-                                  fontFamily: 'Inter',
-                                  fontSize: 8,
-                                  fontWeight: FontWeight.w700,
-                                  color: AppColors.warning,
+                        InkWell(
+                          borderRadius: BorderRadius.circular(4),
+                          onTap: () {
+                            showDialog(
+                              context: context,
+                              builder: (ctx) => AlertDialog(
+                                shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(14)),
+                                title: const Text(
+                                  'Possible Duplicate Match(es)',
+                                  style: TextStyle(
+                                      fontSize: 16, fontWeight: FontWeight.w700),
                                 ),
+                                content: SizedBox(
+                                  width: 420,
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      for (final m in duplicateMatches)
+                                        ListTile(
+                                          dense: true,
+                                          contentPadding: EdgeInsets.zero,
+                                          title: Text(
+                                            (m['company_name'] ??
+                                                    m['customer_name'] ??
+                                                    'Customer')
+                                                .toString(),
+                                            style: const TextStyle(
+                                                fontWeight: FontWeight.w600),
+                                          ),
+                                          subtitle: Text(
+                                            'Phone: ${m['phone'] ?? '-'}${m['similarity_score'] != null ? ' · Match: ${((m['similarity_score'] as num) * 100).round()}%' : ''}',
+                                          ),
+                                          trailing: m['id'] != null
+                                              ? const Icon(Icons.chevron_right)
+                                              : null,
+                                          onTap: m['id'] == null
+                                              ? null
+                                              : () {
+                                                  Navigator.pop(ctx);
+                                                  context.push(
+                                                    AppRoutes.customerDetail
+                                                        .replaceAll(':id',
+                                                            m['id'].toString()),
+                                                  );
+                                                },
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(ctx),
+                                    child: const Text('Close'),
+                                  ),
+                                ],
                               ),
-                            ],
+                            );
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: AppColors.warningLight,
+                              borderRadius: BorderRadius.circular(4),
+                              border: Border.all(
+                                  color: AppColors.warning.withValues(alpha: 0.3)),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.warning,
+                                    size: 10, color: AppColors.warning),
+                                SizedBox(width: 2),
+                                Text(
+                                  'Duplicate',
+                                  style: TextStyle(
+                                    fontFamily: 'Inter',
+                                    fontSize: 8,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.warning,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ],

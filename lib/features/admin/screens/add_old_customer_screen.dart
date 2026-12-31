@@ -446,7 +446,7 @@ class _AddOldCustomerScreenState extends ConsumerState<AddOldCustomerScreen> {
             }
             await supabase.from('customers').update({
               'notes': updatedNotes,
-              'updated_at': DateTime.now().toIso8601String(),
+              'updated_at': DateTime.now().toUtc().toIso8601String(),
             }).eq('id', existingId);
             importedCount++;
             continue;
@@ -463,8 +463,8 @@ class _AddOldCustomerScreenState extends ConsumerState<AddOldCustomerScreen> {
           if (cGst.isNotEmpty) 'gst_number': cGst,
           'notes': fullNotes,
           'created_by': profile?.id ?? 'admin',
-          'created_at': DateTime.now().toIso8601String(),
-          'updated_at': DateTime.now().toIso8601String(),
+          'created_at': DateTime.now().toUtc().toIso8601String(),
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
         };
 
         await supabase.from('customers').insert(insertData);
@@ -1166,8 +1166,8 @@ class _AddOldCustomerScreenState extends ConsumerState<AddOldCustomerScreen> {
         if (cleanGst.isNotEmpty) 'gst_number': cleanGst,
         'notes': fullNotes,
         'created_by': profile?.id ?? 'admin',
-        'created_at': DateTime.now().toIso8601String(),
-        'updated_at': DateTime.now().toIso8601String(),
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       };
 
       await supabase.from('customers').insert(insertData);

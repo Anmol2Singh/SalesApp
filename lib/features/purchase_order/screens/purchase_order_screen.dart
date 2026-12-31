@@ -829,7 +829,7 @@ class _PurchaseOrderScreenState extends ConsumerState<PurchaseOrderScreen> {
           'status': nextStatus,
           'purchase_notes': order.purchaseNotes,
           'created_at': order.createdAt.toIso8601String(),
-          'updated_at': DateTime.now().toIso8601String(),
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
         });
         final idxInExtra = _extraPOs.indexWhere((p) => p.id == order.id);
         final nextExtras = List<PurchaseOrder>.from(_extraPOs);

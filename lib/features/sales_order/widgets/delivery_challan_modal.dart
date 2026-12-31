@@ -207,7 +207,7 @@ class _DeliveryChallanModalState extends ConsumerState<DeliveryChallanModal> {
       await supabase.from('qg_settings').upsert({
         'key': 'delivery_challan_persons',
         'value': {'persons': list},
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       });
     } catch (_) {}
   }
@@ -265,7 +265,7 @@ class _DeliveryChallanModalState extends ConsumerState<DeliveryChallanModal> {
           'vehicles': list,
           'default_vehicle': nextDefault,
         },
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       });
     } catch (e) {
       if (mounted) {
@@ -1368,9 +1368,9 @@ class _DeliveryChallanModalState extends ConsumerState<DeliveryChallanModal> {
           'remark': it.remark,
           'source': it.source.name,
         }).toList(),
-        'created_at': widget.existingChallan?['created_at']?.toString() ?? DateTime.now().toIso8601String(),
+        'created_at': widget.existingChallan?['created_at']?.toString() ?? DateTime.now().toUtc().toIso8601String(),
         'created_by': widget.existingChallan?['created_by']?.toString() ?? (profile?.fullName ?? 'Staff'),
-        if (isEditing) 'updated_at': DateTime.now().toIso8601String(),
+        if (isEditing) 'updated_at': DateTime.now().toUtc().toIso8601String(),
         if (isEditing) 'updated_by': profile?.fullName ?? 'Staff',
       };
 

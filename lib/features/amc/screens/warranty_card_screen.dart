@@ -517,7 +517,7 @@ class _WarrantyCardScreenState extends ConsumerState<WarrantyCardScreen> {
       final payload = {
         'amc_details': jsonEncode({
           'products': products.map((p) => p.toJson()).toList(),
-          'refreshed_at': DateTime.now().toIso8601String(),
+          'refreshed_at': DateTime.now().toUtc().toIso8601String(),
         }),
         'warranty_years': maxYears,
         'end_date': maxEndDate.toIso8601String(),
@@ -671,7 +671,7 @@ class _WarrantyCardScreenState extends ConsumerState<WarrantyCardScreen> {
         'end_date': maxEndDate.toIso8601String(),
         'amc_details': jsonEncode({
           'products': products.map((p) => p.toJson()).toList(),
-          'created_at': DateTime.now().toIso8601String(),
+          'created_at': DateTime.now().toUtc().toIso8601String(),
         }),
         'is_activated': false,
       };
@@ -715,7 +715,7 @@ class _WarrantyCardScreenState extends ConsumerState<WarrantyCardScreen> {
       await supabase.from('warranty_cards').update({
         'is_activated': activate,
         'activated_by': supabase.auth.currentUser!.id,
-        'activated_at': DateTime.now().toIso8601String(),
+        'activated_at': DateTime.now().toUtc().toIso8601String(),
       }).eq('id', cardId);
       ref.invalidate(warrantyCardProvider(widget.pipelineId));
     } finally {

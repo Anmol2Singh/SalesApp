@@ -280,7 +280,7 @@ class _AmcDetailContent extends ConsumerWidget {
       final supabase = ref.read(supabaseClientProvider);
       await supabase.from('amc_contracts').update({
         'status': 'active',
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       }).eq('id', contract.id);
 
       // Generate service visits if none exist
@@ -315,7 +315,7 @@ class _AmcDetailContent extends ConsumerWidget {
           'title': 'AMC Contract Approved & Active! 🛡️',
           'body': 'Your AMC Contract ${contract.amcNumber} is now Active with $numVisits scheduled visits included.',
           'type': 'amc_approved',
-          'created_at': DateTime.now().toIso8601String(),
+          'created_at': DateTime.now().toUtc().toIso8601String(),
         });
       } catch (_) {}
 

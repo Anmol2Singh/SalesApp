@@ -3573,7 +3573,7 @@ class _LeadQuotationsSectionState
     try {
       final supabase = ref.read(supabaseClientProvider);
       final currentUserId = supabase.auth.currentUser?.id;
-      final nowStr = DateTime.now().toIso8601String();
+      final nowStr = DateTime.now().toUtc().toIso8601String();
       await supabase.from('quotations').update({
         'status': 'confirmed',
         'confirmed_by': currentUserId,
@@ -3681,7 +3681,7 @@ class _LeadQuotationsSectionState
       final updateData = <String, dynamic>{
         'status': 'rejected',
         'remarks': updatedRemarks,
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       };
 
       try {

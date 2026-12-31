@@ -326,7 +326,7 @@ class AppUpdateNotifier extends Notifier<AppUpdateState> {
       await prefs.setString(_cachePolicyKey, jsonEncode(policy.toJson()));
       await prefs.setString(
         _cacheTimestampKey,
-        DateTime.now().toIso8601String(),
+        DateTime.now().toUtc().toIso8601String(),
       );
     } catch (_) {}
   }

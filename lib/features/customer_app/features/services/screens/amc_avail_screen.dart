@@ -1126,7 +1126,7 @@ class _AmcAvailScreenState extends ConsumerState<AmcAvailScreen> {
                   'body': '$description (₹$amount). Customer $customerId. Payment reference $payment. '
                       '${amcNumber == null ? "Booking unconfirmed." : "Contract $amcNumber pending setup."}',
                   'type': 'amc_contract_booking',
-                  'created_at': DateTime.now().toIso8601String(),
+                  'created_at': DateTime.now().toUtc().toIso8601String(),
                 },
             ]);
           }

@@ -206,7 +206,7 @@ class AppCompanyService {
     await _supabase.from('products').update({
       'company_id': companyId,
       'base_specs': specs,
-      'updated_at': DateTime.now().toIso8601String(),
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
     }).eq('id', productId);
 
     _ref.invalidate(productsProvider);

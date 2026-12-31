@@ -45,7 +45,7 @@ class QgSettingsRepository {
       await _supabase.from('qg_settings').upsert({
         'key': key,
         'value': value,
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       });
     } catch (e) {
       debugPrint('QgSettingsRepository.saveSetting("$key") error: $e');

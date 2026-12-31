@@ -112,7 +112,7 @@ class PmProjectsRepository {
       try {
         final dateStr = (data['created_at'] != null && data['created_at'].toString().isNotEmpty)
             ? data['created_at'].toString().split('T').first
-            : DateTime.now().toIso8601String().split('T').first;
+            : DateTime.now().toUtc().toIso8601String().split('T').first;
         await _supabase.from('pm_ledger_entries').insert({
           'project_id': project.id,
           'sr_no': 1,
@@ -137,7 +137,7 @@ class PmProjectsRepository {
 
   /// Update an existing project
   Future<PmProject> updateProject(String id, Map<String, dynamic> data) async {
-    data['updated_at'] = DateTime.now().toIso8601String();
+    data['updated_at'] = DateTime.now().toUtc().toIso8601String();
     final response = await _supabase
         .from('pm_projects')
         .update(data)
@@ -223,7 +223,7 @@ class PmProjectsRepository {
         'order_value': finalOrder,
         'extra_work_value': totalExtraWork,
         'payment_received': totalPaymentReceived,
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       }).eq('id', projectId);
     } catch (e) {
       debugPrint('Error syncing project totals: $e');
@@ -234,7 +234,7 @@ class PmProjectsRepository {
   Future<void> moveProject(String projectId, String targetCompanyId) async {
     await _supabase.from('pm_projects').update({
       'company_id': targetCompanyId,
-      'updated_at': DateTime.now().toIso8601String(),
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
     }).eq('id', projectId);
   }
 
@@ -250,8 +250,8 @@ class PmProjectsRepository {
     final nextId = await getNextIdNo();
     orig['id_no'] = nextId;
     orig['company_id'] = targetCompanyId;
-    orig['created_at'] = DateTime.now().toIso8601String();
-    orig['updated_at'] = DateTime.now().toIso8601String();
+    orig['created_at'] = DateTime.now().toUtc().toIso8601String();
+    orig['updated_at'] = DateTime.now().toUtc().toIso8601String();
 
     final inserted = await _supabase.from('pm_projects').insert(orig).select('id').single();
     final newId = inserted['id'] as String;

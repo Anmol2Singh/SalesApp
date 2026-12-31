@@ -84,7 +84,7 @@ class PartOrdersService {
     final supabase = ref.read(supabaseClientProvider);
     await supabase.from('complaint_part_orders').update({
       'payment_status': 'paid',
-      'paid_at': DateTime.now().toIso8601String(),
+      'paid_at': DateTime.now().toUtc().toIso8601String(),
       'payment_reference': paymentRef,
     }).eq('id', orderId);
 
@@ -144,7 +144,7 @@ class PartOrdersService {
 
       current.addAll(newItems.map((item) => {
         ...item,
-        'replaced_at': DateTime.now().toIso8601String(),
+        'replaced_at': DateTime.now().toUtc().toIso8601String(),
       }));
 
       await supabase.from('complaints').update({

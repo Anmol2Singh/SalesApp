@@ -1059,9 +1059,9 @@ class PipelineCard extends ConsumerWidget {
         await supabase.from('quotations').update({
           'status': 'confirmed',
           'approved_by': currentUserId,
-          'approved_at': DateTime.now().toIso8601String(),
+          'approved_at': DateTime.now().toUtc().toIso8601String(),
           'confirmed_by': currentUserId,
-          'confirmed_at': DateTime.now().toIso8601String(),
+          'confirmed_at': DateTime.now().toUtc().toIso8601String(),
         }).eq('id', quotationId);
       }
 
@@ -1173,7 +1173,7 @@ class PipelineCard extends ConsumerWidget {
         await supabase.from('quotations').update({
           'status': 'rejected',
           'approved_by': currentUserId,
-          'approved_at': DateTime.now().toIso8601String(),
+          'approved_at': DateTime.now().toUtc().toIso8601String(),
         }).eq('id', quotationId);
       }
 

@@ -497,7 +497,7 @@ class _TechniciansTabScreenState extends ConsumerState<TechniciansTabScreen> {
     if (confirm == true) {
       try {
         final supabase = ref.read(supabaseClientProvider);
-        final nowStr = DateTime.now().toIso8601String();
+        final nowStr = DateTime.now().toUtc().toIso8601String();
 
         // 1. Attempt delete via user management RPC
         if (tech.id.isNotEmpty) {

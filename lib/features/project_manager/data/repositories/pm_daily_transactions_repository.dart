@@ -68,7 +68,7 @@ class PmDailyTransactionsRepository {
 
   /// Update an entry
   Future<PmDailyTransaction> updateTransaction(String id, Map<String, dynamic> data) async {
-    data['updated_at'] = DateTime.now().toIso8601String();
+    data['updated_at'] = DateTime.now().toUtc().toIso8601String();
     final res = await _supabase.from('pm_daily_transactions').update(data).eq('id', id).select().single();
     return PmDailyTransaction.fromJson(res);
   }
@@ -151,7 +151,7 @@ class PmDailyTransactionsRepository {
     final trimmed = newName.trim();
     final res = await _supabase
         .from('pm_transaction_purposes')
-        .update({'name': trimmed, 'updated_at': DateTime.now().toIso8601String()})
+        .update({'name': trimmed, 'updated_at': DateTime.now().toUtc().toIso8601String()})
         .eq('id', id)
         .select()
         .single();

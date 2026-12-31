@@ -404,7 +404,7 @@ class MockCustomerRepository implements CustomerRepository {
     ticket.messages.add({
       'sender': isUser ? 'user' : 'agent',
       'text': text,
-      'timestamp': DateTime.now().toIso8601String(),
+      'timestamp': DateTime.now().toUtc().toIso8601String(),
     });
   }
 
@@ -1533,7 +1533,7 @@ class SupabaseCustomerRepository implements CustomerRepository {
             'body': 'Customer $custName ($custPhone) has requested $packageTitle.',
             'type': 'amc_package_request',
             'is_read': false,
-            'created_at': DateTime.now().toIso8601String(),
+            'created_at': DateTime.now().toUtc().toIso8601String(),
           },
       ]);
 
@@ -1545,7 +1545,7 @@ class SupabaseCustomerRepository implements CustomerRepository {
             'event_type': 'amc_requested',
             'title': 'AMC Requested: $packageTitle',
             'body': 'You requested $packageTitle. Our team will contact you shortly.',
-            'created_at': DateTime.now().toIso8601String(),
+            'created_at': DateTime.now().toUtc().toIso8601String(),
           });
         } catch (_) {}
       }
@@ -2154,7 +2154,7 @@ class SupabaseCustomerRepository implements CustomerRepository {
       'before_image_url': request.photoUrls.where((p) => p.trim().isNotEmpty).isNotEmpty
           ? request.photoUrls.where((p) => p.trim().isNotEmpty).join('|||')
           : null,
-      'created_at': DateTime.now().toIso8601String(),
+      'created_at': DateTime.now().toUtc().toIso8601String(),
     });
 
     try {

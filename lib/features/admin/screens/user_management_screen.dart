@@ -837,7 +837,7 @@ class _UserManagementScreenState extends ConsumerState<UserManagementScreen> {
           await supabase.from('profiles').update({
             'is_active': false,
             'roles': ['deactivated'],
-            'deleted_at': DateTime.now().toIso8601String(),
+            'deleted_at': DateTime.now().toUtc().toIso8601String(),
           }).eq('id', user.id);
           deleted = true;
         }
@@ -1292,7 +1292,7 @@ class _UserManagementScreenState extends ConsumerState<UserManagementScreen> {
                         'password': cleanPassword,
                         'plain_password': cleanPassword,
                         if (cleanPhone.isNotEmpty) 'phone': cleanPhone,
-                        'updated_at': DateTime.now().toIso8601String(),
+                        'updated_at': DateTime.now().toUtc().toIso8601String(),
                       }).eq('id', pRes['id']);
                     } else if (newUserId != null) {
                       await supabase.from('profiles').insert({
@@ -1305,8 +1305,8 @@ class _UserManagementScreenState extends ConsumerState<UserManagementScreen> {
                         'password': cleanPassword,
                         'plain_password': cleanPassword,
                         if (cleanPhone.isNotEmpty) 'phone': cleanPhone,
-                        'created_at': DateTime.now().toIso8601String(),
-                        'updated_at': DateTime.now().toIso8601String(),
+                        'created_at': DateTime.now().toUtc().toIso8601String(),
+                        'updated_at': DateTime.now().toUtc().toIso8601String(),
                       });
                     }
                   } catch (pErr) {

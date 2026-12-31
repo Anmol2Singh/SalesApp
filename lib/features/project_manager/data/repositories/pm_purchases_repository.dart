@@ -97,7 +97,7 @@ class PmPurchasesRepository {
 
   /// Update an existing vendor
   Future<PmPurchase> updatePurchase(String id, Map<String, dynamic> data) async {
-    data['updated_at'] = DateTime.now().toIso8601String();
+    data['updated_at'] = DateTime.now().toUtc().toIso8601String();
     final response = await _supabase
         .from('pm_purchases')
         .update(data)
@@ -123,7 +123,7 @@ class PmPurchasesRepository {
   Future<void> movePurchase(String purchaseId, String targetCompanyId) async {
     await _supabase.from('pm_purchases').update({
       'company_id': targetCompanyId,
-      'updated_at': DateTime.now().toIso8601String(),
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
     }).eq('id', purchaseId);
   }
 
@@ -139,8 +139,8 @@ class PmPurchasesRepository {
     final nextId = await getNextIdNo();
     orig['id_no'] = nextId;
     orig['company_id'] = targetCompanyId;
-    orig['created_at'] = DateTime.now().toIso8601String();
-    orig['updated_at'] = DateTime.now().toIso8601String();
+    orig['created_at'] = DateTime.now().toUtc().toIso8601String();
+    orig['updated_at'] = DateTime.now().toUtc().toIso8601String();
 
     final inserted = await _supabase.from('pm_purchases').insert(orig).select('id').single();
     final newId = inserted['id'] as String;
@@ -221,7 +221,7 @@ class PmPurchasesRepository {
         'payment_paid': totalPaid,
         'payment_received': totalPaid,
         'balance': balance,
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       }).eq('id', purchaseId);
     } catch (e) {
       debugPrint('Error syncing purchase totals: $e');

@@ -253,14 +253,17 @@ final activityReportProvider = FutureProvider.autoDispose<ActivityReportData>((r
 
   final isAll = userId == 'ALL';
 
+  final startUtc = start.toUtc().toIso8601String();
+  final endUtc = end.toUtc().toIso8601String();
+
   // Fetch Customers
-  var customersQuery = supabase.from('customers').select('id, customer_name, phone, created_at, created_by').isFilter('parent_customer_id', null).gte('created_at', start.toIso8601String()).lte('created_at', end.toIso8601String());
+  var customersQuery = supabase.from('customers').select('id, customer_name, phone, created_at, created_by').isFilter('parent_customer_id', null).gte('created_at', startUtc).lte('created_at', endUtc);
   if (!isAll) {
     customersQuery = customersQuery.eq('created_by', userId);
   }
 
   // Fetch Pipelines
-  var pipelinesQuery = supabase.from('sales_pipelines').select('id, customer_id, product_id, status, created_at, created_by, products(name), customers(customer_name)').gte('created_at', start.toIso8601String()).lte('created_at', end.toIso8601String());
+  var pipelinesQuery = supabase.from('sales_pipelines').select('id, deal_id, customer_id, product_id, status, created_at, created_by, products(name), customers(customer_name)').gte('created_at', startUtc).lte('created_at', endUtc);
   if (!isAll) {
     pipelinesQuery = pipelinesQuery.eq('created_by', userId);
   }
@@ -291,7 +294,7 @@ final activityReportProvider = FutureProvider.autoDispose<ActivityReportData>((r
   }
 
   try {
-    final cmpRes = await supabase.from('complaints').select('id, ticket_number, title, customer_name, status, created_at, technician_id').gte('created_at', start.toIso8601String()).lte('created_at', end.toIso8601String());
+    final cmpRes = await supabase.from('complaints').select('id, ticket_number, title, customer_name, status, created_at, technician_id').gte('created_at', startUtc).lte('created_at', endUtc);
     final allCmp = List<Map<String, dynamic>>.from(cmpRes);
     if (isAll) {
       complaints = allCmp;
@@ -307,8 +310,8 @@ final activityReportProvider = FutureProvider.autoDispose<ActivityReportData>((r
     var stepsQuery = supabase
         .from('step_audit_log')
         .select('id, pipeline_id, step_name, action, performed_by, performed_at, notes, sales_pipelines(customers(customer_name), products(name))')
-        .gte('performed_at', start.toIso8601String())
-        .lte('performed_at', end.toIso8601String());
+        .gte('performed_at', startUtc)
+        .lte('performed_at', endUtc);
     if (!isAll) {
       stepsQuery = stepsQuery.eq('performed_by', userId);
     }
@@ -320,8 +323,8 @@ final activityReportProvider = FutureProvider.autoDispose<ActivityReportData>((r
       var stepsFallback = supabase
           .from('step_audit_log')
           .select('id, pipeline_id, step_name, action, performed_by, performed_at, notes')
-          .gte('performed_at', start.toIso8601String())
-          .lte('performed_at', end.toIso8601String());
+          .gte('performed_at', startUtc)
+          .lte('performed_at', endUtc);
       if (!isAll) {
         stepsFallback = stepsFallback.eq('performed_by', userId);
       }
@@ -335,8 +338,8 @@ final activityReportProvider = FutureProvider.autoDispose<ActivityReportData>((r
     var commsQuery = supabase
         .from('crm_communications')
         .select('id, lead_id, type, summary, logged_by, created_at, crm_leads(prospect_name, product_name)')
-        .gte('created_at', start.toIso8601String())
-        .lte('created_at', end.toIso8601String());
+        .gte('created_at', startUtc)
+        .lte('created_at', endUtc);
     if (!isAll) {
       commsQuery = commsQuery.eq('logged_by', userId);
     }
@@ -348,8 +351,8 @@ final activityReportProvider = FutureProvider.autoDispose<ActivityReportData>((r
       var commsFallback = supabase
           .from('crm_communications')
           .select('id, lead_id, type, summary, logged_by, created_at')
-          .gte('created_at', start.toIso8601String())
-          .lte('created_at', end.toIso8601String());
+          .gte('created_at', startUtc)
+          .lte('created_at', endUtc);
       if (!isAll) {
         commsFallback = commsFallback.eq('logged_by', userId);
       }
@@ -363,8 +366,8 @@ final activityReportProvider = FutureProvider.autoDispose<ActivityReportData>((r
     var leadsQuery = supabase
         .from('crm_leads')
         .select('id, prospect_id, prospect_name, product_name, estimated_value, status, created_by, created_at, converted_to_customer_id, converted_by, updated_at')
-        .gte('created_at', start.toIso8601String())
-        .lte('created_at', end.toIso8601String());
+        .gte('created_at', startUtc)
+        .lte('created_at', endUtc);
     if (!isAll) {
       leadsQuery = leadsQuery.eq('created_by', userId);
     }
@@ -413,8 +416,8 @@ final activityReportProvider = FutureProvider.autoDispose<ActivityReportData>((r
         .from('crm_leads')
         .select('id, prospect_name, product_name, estimated_value, converted_to_customer_id, converted_by, updated_at')
         .not('converted_to_customer_id', 'is', null)
-        .gte('updated_at', start.toIso8601String())
-        .lte('updated_at', end.toIso8601String());
+        .gte('updated_at', startUtc)
+        .lte('updated_at', endUtc);
     if (!isAll) {
       convQuery = convQuery.eq('converted_by', userId);
     }
@@ -438,8 +441,8 @@ final activityReportProvider = FutureProvider.autoDispose<ActivityReportData>((r
         .from('daily_tasks')
         .select('id, customer_name, task_description, completed_at, user_name, user_role, user_id, is_edited, is_deleted')
         .eq('is_deleted', false)
-        .gte('completed_at', start.toIso8601String())
-        .lte('completed_at', end.toIso8601String());
+        .gte('completed_at', startUtc)
+        .lte('completed_at', endUtc);
     if (!isAll) {
       dtQuery = dtQuery.eq('user_id', userId);
     }
@@ -513,7 +516,8 @@ class _UserActivityReportScreenState extends ConsumerState<UserActivityReportScr
     {'key': 'steps', 'title': 'Deal Steps Completed', 'icon': Icons.fact_check_outlined},
     {'key': 'comms', 'title': 'Communications', 'icon': Icons.chat_bubble_outline},
     {'key': 'complaints', 'title': 'Complaints', 'icon': Icons.support_agent_outlined},
-    {'key': 'conversions', 'title': 'Conversions', 'icon': Icons.check_circle_outline},
+    {'key': 'conversions', 'title': 'Prospect → Lead Conversions', 'icon': Icons.trending_up_outlined},
+    {'key': 'won_leads', 'title': 'Customers Won (Lead → Customer)', 'icon': Icons.emoji_events_outlined},
   ];
 
   void _showPdfSectionPicker(BuildContext context, ActivityReportData data) {
@@ -1315,66 +1319,121 @@ class _UserActivityReportScreenState extends ConsumerState<UserActivityReportScr
                       ),
                       const SizedBox(height: 16),
                     ],
-                    _buildSection('Customers Added (${data.customers.length})', data.customers, (c) => c['customer_name'] ?? 'Unnamed', (c) => 'Phone: ${c['phone'] ?? '-'} | ID: ${c['id']}'),
-                    const SizedBox(height: 16),
-                    _buildSection('Deals Created (${data.pipelines.length})', data.pipelines, 
-                      (p) {
-                         final customerName = p['customers'] != null ? p['customers']['customer_name'] : 'Unknown';
-                         final productName = p['products'] != null ? p['products']['name'] : 'Unknown';
-                         return '$customerName - $productName';
-                      }, 
-                      (p) => 'Pipeline ID: ${p['id']} | Status: ${p['status']}'),
-                    const SizedBox(height: 16),
-                    _buildSection('Deal Steps Finished / Updated (${data.stepAuditLogs.length})', data.stepAuditLogs,
-                      (s) {
-                        final pipeline = s['sales_pipelines'] as Map<String, dynamic>?;
-                        final cust = pipeline?['customers'] as Map<String, dynamic>?;
-                        final prod = pipeline?['products'] as Map<String, dynamic>?;
-                        final cName = cust?['customer_name'] ?? '';
-                        final pName = prod?['name'] ?? '';
-                        final dealTitle = [cName, pName].where((e) => e.isNotEmpty).join(' - ');
-                        final stepTitle = s['step_name']?.toString().toUpperCase() ?? 'STEP';
-                        return dealTitle.isNotEmpty ? '$dealTitle • $stepTitle' : 'Step: $stepTitle';
-                      },
-                      (s) {
-                        final action = s['action'] ?? 'updated';
-                        final notes = s['notes'] != null && s['notes'].toString().isNotEmpty ? ' | ${s['notes']}' : '';
-                        final time = s['performed_at'] != null ? DateFormat('dd MMM, hh:mm a').format(DateTime.tryParse(s['performed_at']) ?? DateTime.now()) : '';
-                        return 'Action: $action$notes | $time';
-                      },
-                    ),
-                    const SizedBox(height: 16),
-                    _buildSection('Lead Communication Logs (${data.communications.length})', data.communications,
-                      (comm) {
-                        final lead = comm['crm_leads'] as Map<String, dynamic>?;
-                        final leadName = lead?['prospect_name'] ?? 'Lead';
-                        final type = comm['type'] ?? 'Log';
-                        return '$leadName • $type';
-                      },
-                      (comm) {
-                        final summary = comm['summary'] ?? '-';
-                        final time = comm['created_at'] != null ? DateFormat('dd MMM, hh:mm a').format(DateTime.tryParse(comm['created_at']) ?? DateTime.now()) : '';
-                        return '$summary | $time';
-                      },
-                    ),
-                    const SizedBox(height: 16),
+                    if (data.customers.isNotEmpty) ...[
+                      _buildSection('Customers Added (${data.customers.length})', data.customers, (c) => c['customer_name'] ?? 'Unnamed', (c) => 'Phone: ${c['phone'] ?? '-'} | ID: ${c['id']}'),
+                      const SizedBox(height: 16),
+                    ],
+                    if (data.pipelines.isNotEmpty) ...[
+                      _buildSection('Deals Created (${data.pipelines.length})', data.pipelines, 
+                        (p) {
+                           final customerName = p['customers'] != null ? p['customers']['customer_name'] : 'Unknown';
+                           final productName = p['products'] != null ? p['products']['name'] : 'Unknown';
+                           return '$customerName - $productName';
+                        }, 
+                        (p) {
+                          final dealId = (p['deal_id']?.toString() ?? '').trim();
+                          final displayId = dealId.isNotEmpty ? dealId : (p['id']?.toString() ?? '-');
+                          final dt = p['created_at'] != null
+                              ? DateFormat('dd MMM, hh:mm a').format((DateTime.tryParse(p['created_at'].toString()) ?? DateTime.now()).toLocal())
+                              : '-';
+                          return 'Deal ID: $displayId | Status: ${p['status']} | $dt';
+                        }),
+                      const SizedBox(height: 16),
+                    ],
+                    if (data.stepAuditLogs.isNotEmpty) ...[
+                      _buildSection('Deal Steps Finished / Updated (${data.stepAuditLogs.length})', data.stepAuditLogs,
+                        (s) {
+                          final pipeline = s['sales_pipelines'] as Map<String, dynamic>?;
+                          final cust = pipeline?['customers'] as Map<String, dynamic>?;
+                          final prod = pipeline?['products'] as Map<String, dynamic>?;
+                          final cName = cust?['customer_name'] ?? '';
+                          final pName = prod?['name'] ?? '';
+                          final dealTitle = [cName, pName].where((e) => e.isNotEmpty).join(' - ');
+                          final stepTitle = s['step_name']?.toString().toUpperCase() ?? 'STEP';
+                          return dealTitle.isNotEmpty ? '$dealTitle • $stepTitle' : 'Step: $stepTitle';
+                        },
+                        (s) {
+                          final action = s['action'] ?? 'updated';
+                          final notes = s['notes'] != null && s['notes'].toString().isNotEmpty ? ' | ${s['notes']}' : '';
+                          final time = s['performed_at'] != null ? DateFormat('dd MMM, hh:mm a').format((DateTime.tryParse(s['performed_at']) ?? DateTime.now()).toLocal()) : '';
+                          return 'Action: $action$notes | $time';
+                        },
+                      ),
+                      const SizedBox(height: 16),
+                    ],
+                    if (data.communications.isNotEmpty) ...[
+                      _buildSection('Lead Communication Logs (${data.communications.length})', data.communications,
+                        (comm) {
+                          final lead = comm['crm_leads'] as Map<String, dynamic>?;
+                          final leadName = lead?['prospect_name'] ?? 'Lead';
+                          final type = comm['type'] ?? 'Log';
+                          return '$leadName • $type';
+                        },
+                        (comm) {
+                          final summary = comm['summary'] ?? '-';
+                          final time = comm['created_at'] != null ? DateFormat('dd MMM, hh:mm a').format((DateTime.tryParse(comm['created_at']) ?? DateTime.now()).toLocal()) : '';
+                          return '$summary | $time';
+                        },
+                      ),
+                      const SizedBox(height: 16),
+                    ],
                     _buildSection('Leads Added (${data.leads.length})', data.leads,
                       (l) => '${l['prospect_name'] ?? 'Lead'} - ${l['product_name'] ?? ''}',
-                      (l) => 'Est. Value: ₹${l['estimated_value'] ?? 0} | Status: ${l['status'] ?? 'New'}',
+                      (l) {
+                        final dt = l['created_at'] != null
+                            ? DateFormat('dd MMM, hh:mm a').format((DateTime.tryParse(l['created_at'].toString()) ?? DateTime.now()).toLocal())
+                            : '-';
+                        return 'Est. Value: ₹${l['estimated_value'] ?? 0} | Status: ${l['status'] ?? 'New'} | $dt';
+                      },
                     ),
                     const SizedBox(height: 16),
                     _buildSection('Prospects Added (${data.prospects.length})', data.prospects,
                       (pr) => pr['name'] ?? 'Prospect',
-                      (pr) => 'Phone: ${pr['phone'] ?? '-'} | Source: ${pr['source'] ?? '-'}',
-                    ),
-                    const SizedBox(height: 16),
-                    _buildSection('Conversions (${data.conversions.length})', data.conversions,
-                      (conv) => '${conv['type']}: ${conv['name']}',
-                      (conv) {
-                        final time = conv['time'] != null ? DateFormat('dd MMM, hh:mm a').format(DateTime.tryParse(conv['time']) ?? DateTime.now()) : '';
-                        return '${conv['details']} | $time';
+                      (pr) {
+                        final dt = pr['created_at'] != null
+                            ? DateFormat('dd MMM, hh:mm a').format((DateTime.tryParse(pr['created_at'].toString()) ?? DateTime.now()).toLocal())
+                            : '-';
+                        return 'Phone: ${pr['phone'] ?? '-'} | Source: ${pr['source'] ?? '-'} | $dt';
                       },
                     ),
+                    const SizedBox(height: 16),
+                    ...() {
+                      final prospectToLead = data.conversions
+                          .where((c) => !(c['type']?.toString() ?? '')
+                              .toLowerCase()
+                              .contains('customer'))
+                          .toList();
+                      final leadToCustomer = data.conversions
+                          .where((c) => (c['type']?.toString() ?? '')
+                              .toLowerCase()
+                              .contains('customer'))
+                          .toList();
+                      return <Widget>[
+                        _buildSection(
+                          'Prospect → Lead Conversions (${prospectToLead.length})',
+                          prospectToLead,
+                          (conv) => conv['name']?.toString() ?? '-',
+                          (conv) {
+                            final time = conv['time'] != null
+                                ? DateFormat('dd MMM, hh:mm a').format((DateTime.tryParse(conv['time']) ?? DateTime.now()).toLocal())
+                                : '-';
+                            return '${conv['details']} | $time';
+                          },
+                        ),
+                        const SizedBox(height: 16),
+                        _buildSection(
+                          'Customers Won — Lead → Customer (${leadToCustomer.length})',
+                          leadToCustomer,
+                          (conv) => conv['name']?.toString() ?? '-',
+                          (conv) {
+                            final time = conv['time'] != null
+                                ? DateFormat('dd MMM, hh:mm a').format((DateTime.tryParse(conv['time']) ?? DateTime.now()).toLocal())
+                                : '-';
+                            return '${conv['details']} | $time';
+                          },
+                        ),
+                      ];
+                    }(),
                     const SizedBox(height: 16),
                     _buildSection('Complaints Handled (${data.complaints.length})', data.complaints, (c) => c['title'] ?? 'Complaint', (c) => 'Ticket: ${c['ticket_number'] ?? c['id']}'),
                     SizedBox(height: isMobile ? (80.0 + MediaQuery.of(context).viewPadding.bottom) : 40.0),

@@ -146,7 +146,7 @@ class _AmcManagementScreenState extends ConsumerState<AmcManagementScreen> {
     try {
       final supabase = ref.read(supabaseClientProvider);
       final planData = plan.toJson();
-      planData['updated_at'] = DateTime.now().toIso8601String();
+      planData['updated_at'] = DateTime.now().toUtc().toIso8601String();
 
       await supabase.from('amc_plans').upsert(planData);
 

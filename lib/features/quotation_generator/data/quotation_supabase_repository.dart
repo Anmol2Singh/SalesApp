@@ -131,7 +131,7 @@ class QuotationSupabaseRepository {
       await _supabase.from('qg_settings').upsert({
         'key': 'generator_company_settings',
         'value': settings.toJson(),
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       });
       debugPrint('✓ GeneratorCompanySettings saved to Supabase qg_settings');
     } catch (e) {

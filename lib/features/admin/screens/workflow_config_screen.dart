@@ -424,7 +424,7 @@ class _WorkflowConfigScreenState extends ConsumerState<WorkflowConfigScreen> {
       await supabase.from('workflow_definitions').upsert({
         'product_id': _selectedProductId,
         'steps': _stepsList,
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       }, onConflict: 'product_id');
 
       ref.invalidate(workflowStepsProvider(_selectedProductId!));

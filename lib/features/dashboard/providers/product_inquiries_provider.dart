@@ -407,8 +407,8 @@ class ProductInquiriesService {
           'contact_person': custName,
           'phone': cleanPhone.isNotEmpty ? cleanPhone : '+91 9876543210',
           'created_by': currentUserId,
-          'created_at': DateTime.now().toIso8601String(),
-          'updated_at': DateTime.now().toIso8601String(),
+          'created_at': DateTime.now().toUtc().toIso8601String(),
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
         }).select().single();
         customerId = newCust['id'] as String;
       }
@@ -447,8 +447,8 @@ class ProductInquiriesService {
         'status': 'in_progress',
         'steps_config': steps,
         'notes': 'Created from Customer Product Interest (${item.productName}${item.modelNumber.isNotEmpty ? " - ${item.modelNumber}" : ""})',
-        'created_at': DateTime.now().toIso8601String(),
-        'updated_at': DateTime.now().toIso8601String(),
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       }).select().single();
       pipelineId = pipelineRes['id'] as String;
     } catch (e) {

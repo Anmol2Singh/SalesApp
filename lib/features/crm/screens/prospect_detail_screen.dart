@@ -621,10 +621,22 @@ class _ProspectDetailScreenState extends ConsumerState<ProspectDetailScreen> {
                       'Created Date',
                       '${prospect.createdAt.day.toString().padLeft(2, '0')}/${prospect.createdAt.month.toString().padLeft(2, '0')}/${prospect.createdAt.year}',
                     ),
-                    if (prospect.notes != null && prospect.notes!.isNotEmpty) ...[
-                      const SizedBox(height: 12),
-                      _buildDetailRow(Icons.note_alt_outlined, 'Notes', prospect.notes!),
-                    ],
+                    const SizedBox(height: 12),
+                    _buildDetailRow(
+                      Icons.note_alt_outlined,
+                      'Notes',
+                      () {
+                        final cleanNotes = (prospect.notes ?? '')
+                            .replaceAll(
+                                RegExp(r'\[PROSPECT_COMMS:[\s\S]*?:PROSPECT_COMMS\]'),
+                                '')
+                            .replaceAll(RegExp(r'\[PROSPECT_COMMS:.*'), '')
+                            .trim();
+                        return cleanNotes.isEmpty
+                            ? 'No notes added'
+                            : cleanNotes;
+                      }(),
+                    ),
                     if (isConverted) ...[
                       const SizedBox(height: 12),
                       Row(
@@ -766,7 +778,8 @@ class _ProspectDetailScreenState extends ConsumerState<ProspectDetailScreen> {
       children: [
         Icon(icon, size: 20, color: AppColors.textSecondary),
         const SizedBox(width: 12),
-        SizedBox(width: 100, child: Text(label, style: const TextStyle(color: AppColors.textSecondary, fontWeight: FontWeight.w500))),
+        SizedBox(width: 108, child: Text(label, style: const TextStyle(color: AppColors.textSecondary, fontWeight: FontWeight.w500))),
+        const SizedBox(width: 8),
         Expanded(child: Text(value, style: const TextStyle(fontWeight: FontWeight.w600, color: AppColors.textPrimary))),
       ],
     );
@@ -1236,6 +1249,7 @@ class _EditProspectSheetState extends ConsumerState<_EditProspectSheet> {
   late final TextEditingController _gstCtrl;
   late final TextEditingController _companyCtrl;
   late final TextEditingController _notesCtrl;
+  String? _preservedCommsTag;
   late String _source;
   bool _isSaving = false;
   String? _nameError;
@@ -1251,7 +1265,15 @@ class _EditProspectSheetState extends ConsumerState<_EditProspectSheet> {
     _addressCtrl = TextEditingController(text: widget.prospect.address ?? '');
     _gstCtrl = TextEditingController(text: widget.prospect.gst ?? '');
     _companyCtrl = TextEditingController(text: widget.prospect.company ?? '');
-    _notesCtrl = TextEditingController(text: widget.prospect.notes ?? '');
+    final rawNotes = widget.prospect.notes ?? '';
+    final commsRegex = RegExp(r'\[PROSPECT_COMMS:[\s\S]*?:PROSPECT_COMMS\]');
+    final match = commsRegex.firstMatch(rawNotes);
+    _preservedCommsTag = match?.group(0);
+    final cleanNotes = rawNotes
+        .replaceAll(commsRegex, '')
+        .replaceAll(RegExp(r'\[PROSPECT_COMMS:.*'), '')
+        .trim();
+    _notesCtrl = TextEditingController(text: cleanNotes);
     _source = widget.prospect.source;
     _nameCtrl.addListener(_onFieldChanged);
     _phoneCtrl.addListener(_onFieldChanged);
@@ -1346,6 +1368,13 @@ class _EditProspectSheetState extends ConsumerState<_EditProspectSheet> {
         return;
       }
 
+      final cleanEdited = _notesCtrl.text.trim();
+      final finalNotes = [
+        if (cleanEdited.isNotEmpty) cleanEdited,
+        if (_preservedCommsTag != null && _preservedCommsTag!.isNotEmpty)
+          _preservedCommsTag!,
+      ].join('\n');
+
       await ref.read(prospectsProvider.notifier).updateProspect(
             prospectId: widget.prospect.id,
             name: _nameCtrl.text,
@@ -1355,7 +1384,7 @@ class _EditProspectSheetState extends ConsumerState<_EditProspectSheet> {
             gst: _gstCtrl.text,
             company: _companyCtrl.text,
             source: _source,
-            notes: _notesCtrl.text,
+            notes: finalNotes,
           );
       if (mounted) {
         Navigator.pop(context);

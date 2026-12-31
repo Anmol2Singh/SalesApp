@@ -238,7 +238,7 @@ class AmcOptEnabledNotifier extends StateNotifier<bool> {
       if (res != null) {
         await client.from('pdf_templates').update({
           'template_config': cfg,
-          'updated_at': DateTime.now().toIso8601String(),
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
         }).eq('id', res['id']);
       } else {
         await client.from('pdf_templates').insert({

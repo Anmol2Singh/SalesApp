@@ -210,7 +210,7 @@ class _PmAppSettingsDialogState extends ConsumerState<PmAppSettingsDialog> {
 
       final backupData = {
         'version': '1.0',
-        'exported_at': DateTime.now().toIso8601String(),
+        'exported_at': DateTime.now().toUtc().toIso8601String(),
         'company': activeCompany.toJson(),
         'projects': projects.map((p) => p.toJson()).toList(),
         'purchases': purchases.map((p) => p.toJson()).toList(),

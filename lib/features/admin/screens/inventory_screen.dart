@@ -1165,7 +1165,7 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen>
                     rawSpecs['linked_items'] = updated;
                     await supabase.from('products').update({
                       'base_specs': rawSpecs,
-                      'updated_at': DateTime.now().toIso8601String(),
+                      'updated_at': DateTime.now().toUtc().toIso8601String(),
                     }).eq('id', p.id);
                   }
                 }
@@ -1519,7 +1519,7 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen>
                           'is_active': isActive,
                           'company_id': selectedCompanyId,
                           'base_specs': updatedSpecs,
-                          'updated_at': DateTime.now().toIso8601String(),
+                          'updated_at': DateTime.now().toUtc().toIso8601String(),
                         }).eq('id', product.id);
 
                         ref.invalidate(productsProvider);
@@ -1575,7 +1575,7 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen>
               try {
                 final supabase = ref.read(supabaseClientProvider);
                 await supabase.from('products').update({
-                  'deleted_at': DateTime.now().toIso8601String(),
+                  'deleted_at': DateTime.now().toUtc().toIso8601String(),
                 }).eq('id', product.id);
                 ref.invalidate(productsProvider);
                 if (context.mounted) {
@@ -1881,7 +1881,7 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen>
                               'item_name': itemName,
                               'price': 0.0,
                               'uom': 'NOS',
-                              'created_at': DateTime.now().toIso8601String(),
+                              'created_at': DateTime.now().toUtc().toIso8601String(),
                             });
                           }
                         }
@@ -1893,7 +1893,7 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen>
 
                         await supabase.from('products').update({
                           'base_specs': rawSpecs,
-                          'updated_at': DateTime.now().toIso8601String(),
+                          'updated_at': DateTime.now().toUtc().toIso8601String(),
                         }).eq('id', product.id);
 
                         ref.invalidate(productsProvider);
@@ -2186,7 +2186,7 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen>
 
                           await supabase.from('products').update({
                             'base_specs': rawSpecs,
-                            'updated_at': DateTime.now().toIso8601String(),
+                            'updated_at': DateTime.now().toUtc().toIso8601String(),
                           }).eq('id', product.id);
 
                           ref.invalidate(productsProvider);
@@ -2876,7 +2876,7 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen>
                                   await supabase.from('products').update({
                                     'base_specs': rawSpecs,
                                     'updated_at':
-                                        DateTime.now().toIso8601String(),
+                                        DateTime.now().toUtc().toIso8601String(),
                                   }).eq('id', matchedProd.id);
                                   ref.invalidate(productsProvider);
                                 }
@@ -3142,7 +3142,7 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen>
                                 await supabase.from('products').update({
                                   'base_specs': rawOld,
                                   'updated_at':
-                                      DateTime.now().toIso8601String(),
+                                      DateTime.now().toUtc().toIso8601String(),
                                 }).eq('id', initialProduct.id);
                               }
                               // 2. If new product selected, add name
@@ -3161,7 +3161,7 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen>
                                   await supabase.from('products').update({
                                     'base_specs': rawNew,
                                     'updated_at':
-                                        DateTime.now().toIso8601String(),
+                                        DateTime.now().toUtc().toIso8601String(),
                                   }).eq('id', newProd.id);
                                 }
                               }
@@ -3594,7 +3594,7 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen>
         raw['linked_items'] = productLinkedItems[prodId] ?? [];
         await supabase.from('products').update({
           'base_specs': raw,
-          'updated_at': DateTime.now().toIso8601String(),
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
         }).eq('id', prodId);
       }
 

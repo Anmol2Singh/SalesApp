@@ -33,7 +33,7 @@ final inventoryProvider = FutureProvider<List<InventoryItem>>((ref) async {
                 'item_name': expectedName,
                 'price': 0.0,
                 'uom': 'NOS',
-                'created_at': DateTime.now().toIso8601String(),
+                'created_at': DateTime.now().toUtc().toIso8601String(),
               });
               existingNames.add(expectedName.toLowerCase());
             }
@@ -98,7 +98,7 @@ class SupplementaryItemsService {
       'name': name.trim(),
       'rate': rate,
       'gst_percent': gstPercent,
-      'updated_at': DateTime.now().toIso8601String(),
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
     }).eq('id', id);
     _ref.invalidate(supplementaryItemsProvider);
   }
